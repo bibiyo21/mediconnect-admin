@@ -20,6 +20,8 @@ const shots = [
   { feature: 'search', name: 'admin-search', path: '/search', heading: 'Search', roles: ['MEDICAL_ADMIN'] },
   { feature: 'doctors', name: 'admin-doctor-queue', path: '/doctors', heading: 'Doctor verification', roles: ['MEDICAL_ADMIN'] },
   { feature: 'doctors', name: 'admin-doctor-review', path: `/doctors/${DOCTOR_ID}`, heading: 'Dr. Ana Reyes', roles: ['MEDICAL_ADMIN'] },
+  // Phase 4 (4.9): the clinic page with doctor schedules and time off.
+  { feature: 'scheduling', name: 'clinic-doctor-schedules', path: '/clinics/01a1ec01-0000-7000-8000-00000000c001', heading: 'Santos Family Clinic', roles: ['CLINIC_MANAGER'], phase: 'phase-4' },
 ];
 
 for (const s of shots) {
@@ -28,6 +30,6 @@ for (const s of shots) {
     await mockApi(page, { session: 'session' in s ? s.session : 'signedIn', roles: 'roles' in s ? s.roles : undefined });
     await page.goto(s.path);
     await expect(page.getByRole('heading', { level: 1, name: s.heading })).toBeVisible({ timeout: 60_000 });
-    await page.screenshot({ path: `${info.config.rootDir}/../../docs/wip-screenshots/${PHASE}/${s.feature}/${s.name}-${info.project.name}.png`, fullPage: true });
+    await page.screenshot({ path: `${info.config.rootDir}/../../docs/wip-screenshots/${'phase' in s ? s.phase : PHASE}/${s.feature}/${s.name}-${info.project.name}.png`, fullPage: true });
   });
 }

@@ -164,6 +164,24 @@ test('a clinic manager lands on their clinics, edits weekly hours and adds staff
   await expect(page.getByText('Dan Lim')).toBeVisible();
 });
 
+test('a clinic manager sees doctor schedules and records time off without cancelling bookings', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  await page.goto('/clinics/01a1ec01-0000-7000-8000-00000000c001');
+  await expect(page.getByText(/Monday 9:00 AM to 12:00 PM · Makati branch · Consultation · 20-minute slots, up to 8, break 10:30 AM to 10:45 AM/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Set by the doctor')).toBeVisible();
+  await expect(page.getByText(/Booked appointments in this time are not cancelled/)).toBeVisible();
+
+  await page.getByLabel('From (Philippine time)').fill('2026-12-01T09:00');
+  await page.getByLabel('To (Philippine time)').fill('2026-12-01T12:00');
+  const post = page.waitForRequest((r) => r.url().endsWith('/api/v1/schedule-exceptions') && r.method() === 'POST');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  expect((await post).postDataJSON()).toEqual({
+    doctor_profile_id: 'dp1', clinic_location_id: '01a1ec01-0000-7000-8000-00000000l001', exception_type: 'TEMPORARY_UNAVAILABILITY',
+    starts_at: '2026-12-01T09:00:00+08:00', ends_at: '2026-12-01T12:00:00+08:00', reason: null,
+  });
+  await expect(page.getByText(/1 booked appointment falls in this time: kept and marked for rescheduling, not cancelled/)).toBeVisible();
+});
+
 test('clinic staff see the clinic read-only', async ({ page }) => {
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
   await page.goto('/clinics/01a1ec01-0000-7000-8000-00000000c001');

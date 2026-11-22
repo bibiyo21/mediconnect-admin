@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { DoctorSchedules } from '@/components/schedules';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, fieldError, formatDateTime, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import { DAYS, hoursSummary, type ClinicDetail, type ClinicLocation } from '@/lib/clinics';
@@ -40,6 +41,7 @@ export default function ClinicPage() {
       <Holidays clinic={shown} onDone={done} />
       <Staff clinic={shown} onDone={done} />
       {can.manage_doctors ? <Doctors clinic={shown} /> : null}
+      {can.manage_doctors ? <DoctorSchedules clinic={shown} /> : null}
     </>
   );
 }

@@ -156,6 +156,23 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     assignments = [...assignments, created];
     return r.fulfill(json(201, { success: true, data: created, meta: {}, message: null }));
   });
+  // Doctor schedules and time off at the clinic (4.9); test fixtures only.
+  const locationId = clinic.locations[0].id;
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/service-modes$/, (r) => r.fulfill(ok([{ doctor_service_id: 'ds1', doctor_profile_id: 'dp1', service_name: 'Consultation', consultation_type: 'IN_PERSON', clinic_location_id: locationId, location_name: 'Makati branch', service_mode: 'APPOINTMENT', service_mode_id: 'mode1', effective_from: '2026-11-20' }])));
+  await page.route(/\/api\/v1\/schedules\?clinic_id=.*$/, (r) => r.fulfill(ok([{
+    id: 'sch1', doctor_profile_id: 'dp1', name: 'Makati mornings', status: 'ACTIVE', version: 2, effective_from: '2026-11-23', effective_until: null,
+    shifts: [{ id: 'sh1', day_of_week: 1, doctor_service_mode_id: 'mode1', clinic_location_id: locationId, starts_at: '09:00', ends_at: '12:00', timezone: 'Asia/Manila', slot_duration_minutes: 20, buffer_minutes: 5, max_appointments: 8, walkin_capacity: null, breaks: [{ starts_at: '10:30', ends_at: '10:45', label: null }] }],
+  }])));
+  let clinicExceptions = [
+    { id: 'ex1', doctor_profile_id: 'dp1', clinic_location_id: null, doctor_service_mode_id: null, exception_type: 'VACATION', effect: 'BLOCK', priority: 2, starts_at: '2026-12-23T16:00:00Z', ends_at: '2026-12-27T15:59:00Z', reason: null, status: 'ACTIVE' },
+  ];
+  await page.route(/\/api\/v1\/schedule-exceptions(\?.*)?$/, (r) => {
+    if (r.request().method() !== 'POST') return r.fulfill(ok(clinicExceptions));
+    const body = r.request().postDataJSON() as Record<string, unknown>;
+    const created = { id: 'ex2', doctor_service_mode_id: null, effect: 'BLOCK', priority: 3, status: 'ACTIVE', ...body, starts_at: '2026-12-01T01:00:00Z', ends_at: '2026-12-01T04:00:00Z' };
+    clinicExceptions = [...clinicExceptions, created as (typeof clinicExceptions)[number]];
+    return r.fulfill(json(201, { success: true, data: { ...created, affected_appointments: ['ap1'] }, meta: {}, message: null }));
+  });
   const summary = { id: clinic.id, name: clinic.name, slug: clinic.slug, status: 'ACTIVE', organization: { id: 'o1', name: 'Santos Medical Group', organization_type: 'CLINIC_GROUP' }, location_count: 1, cities: ['Makati'] };
   await page.route(/\/api\/v1\/admin\/clinics(\?.*)?$/, (r) => r.request().method() === 'POST'
     ? r.fulfill(json(201, { success: true, data: { ...clinic, id: 'new-clinic' }, meta: {}, message: null }))

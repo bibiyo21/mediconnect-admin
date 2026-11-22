@@ -93,6 +93,9 @@
 .settings-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .settings-list li { display: flex; justify-content: space-between; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: var(--size-hairline) solid var(--color-border); }
 .settings-list p { margin: 0; }
+.subheading { margin: var(--space-3) 0 0; font-size: var(--font-size-label); font-weight: var(--font-weight-label); line-height: var(--line-height-label); color: var(--color-text-primary); }
+.plain-list { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.settings-list li:has(> .plain-list) { flex-direction: column; align-items: stretch; }
 .badges { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .row-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .hours { border: var(--size-hairline) solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
