@@ -43,6 +43,20 @@ const doctorBase = {
   ],
 };
 
+// Refund approval (D-10b); synthetic identifiers only.
+const refundRow = (n: number, extra: object = {}) => ({
+  id: `01a1ee01-0000-7000-8000-0000000fd00${n}`, payment_id: `01a1ee01-0000-7000-8000-00000000a00${n}`, appointment_id: `01a1ee01-0000-7000-8000-00000000b00${n}`,
+  amount: { amount: 50_000, currency: 'PHP' }, captured_amount: { amount: 50_000, currency: 'PHP' }, refund_percent: null, reason_code: 'PATIENT_CANCELLATION', status: 'REQUESTED', requested_by: '01a1ee01-0000-7000-8000-00000000c001', requested_at: '2026-12-01T02:00:00Z',
+  approved_by: null, approved_at: null, rejected_by: null, rejected_at: null, decision_note: null, needs_review_at: null, can_decide: true,
+  cancellation: { cancelled_by: 'PATIENT', reason: 'SCHEDULE_CONFLICT', cancelled_at: '2026-12-01T02:00:00Z', starts_at: '2026-12-05T01:00:00Z', timezone: 'Asia/Manila', refund_eligibility: 'FULL' },
+  ...extra,
+});
+export const refunds = [
+  refundRow(1),
+  refundRow(2, { amount: { amount: 25_050, currency: 'PHP' }, captured_amount: { amount: 50_100, currency: 'PHP' }, refund_percent: 50, reason_code: 'DOCTOR_CANCELLATION', can_decide: false }),
+  refundRow(3, { status: 'FAILED', needs_review_at: '2026-12-02T02:00:00Z', approved_at: '2026-12-01T03:00:00Z', decision_note: 'Checked the cancellation', can_decide: false }),
+];
+
 type Session = 'signedIn' | 'signedOut' | 'mfaSetup';
 
 /**
@@ -216,6 +230,21 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     if (needsStepUp(r)) return;
     doctor = { ...doctor, onboarding_status: 'VERIFIED', license_verification_status: 'VERIFIED', verification_history: [...doctor.verification_history, { from_status: 'UNDER_REVIEW', to_status: 'VERIFIED', reason: null, occurred_at: '2026-11-19T03:10:00Z' }] };
     return r.fulfill(ok(doctor));
+  });
+
+  let refundRows: Record<string, unknown>[] = refunds.map((x) => ({ ...x }));
+  await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => {
+    const status = new URL(r.request().url()).searchParams.get('status') ?? 'REQUESTED';
+    const rows = refundRows.filter((x) => x.status === status);
+    return r.fulfill(ok(rows, { page: 1, per_page: 25, total: rows.length, last_page: 1 }));
+  });
+  await page.route(/\/api\/v1\/admin\/refunds\/[^/]+\/(approve|reject)$/, (r) => {
+    if (needsStepUp(r)) return;
+    const [, id, action] = r.request().url().match(/refunds\/([^/]+)\/(approve|reject)$/) ?? [];
+    const { reason } = r.request().postDataJSON() as { reason: string };
+    const updated = { ...refundRows.find((x) => x.id === id)!, status: action === 'approve' ? 'APPROVED' : 'REJECTED', decision_note: reason, can_decide: false };
+    refundRows = refundRows.map((x) => (x.id === id ? updated : x));
+    return r.fulfill(ok(updated));
   });
 
   // Search curation (3.4); test fixtures only.

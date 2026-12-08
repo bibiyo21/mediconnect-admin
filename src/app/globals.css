@@ -103,6 +103,8 @@
 .hours__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); align-items: end; }
 details > summary { cursor: pointer; min-height: var(--size-touch-target); display: flex; align-items: center; font-weight: var(--font-weight-label); color: var(--color-primary); }
 
+.outcome:empty { display: none; }
+
 /* States */
 .state { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-4); text-align: center; color: var(--color-text-muted); }
 .state--error { color: var(--color-error); }

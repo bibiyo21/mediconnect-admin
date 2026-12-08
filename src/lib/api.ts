@@ -2,7 +2,7 @@
  * The admin console's API client. Cookie session + CSRF (D-04): no token is
  * ever stored in JavaScript. Types come from the backend contract.
  */
-import { ApiError, createApiClient, ensureCsrfCookie, unwrap, type components } from '@mediconnect/api-client';
+import { ApiError, createApiClient, ensureCsrfCookie, newIdempotencyKey, unwrap, type components } from '@mediconnect/api-client';
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1';
 
@@ -13,7 +13,7 @@ export function prepareWrites(): Promise<void> {
   return ensureCsrfCookie(API_URL);
 }
 
-export { ApiError, unwrap };
+export { ApiError, newIdempotencyKey, unwrap };
 export type Account = components['schemas']['AccountResource'];
 export type AdminUser = components['schemas']['AdminUserResource'];
 
@@ -46,10 +46,10 @@ export function isStepUpRequired(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'STEP_UP_REQUIRED';
 }
 
-/** "18 Nov 2026, 9:05 AM" in Manila time. */
-export function formatDateTime(iso: string | null | undefined): string {
+/** "18 Nov 2026, 9:05 AM", in Manila time unless a clinic's zone is given. */
+export function formatDateTime(iso: string | null | undefined, timeZone = 'Asia/Manila'): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }).format(d);
+  return new Intl.DateTimeFormat('en-PH', { timeZone, dateStyle: 'medium', timeStyle: 'short' }).format(d);
 }
