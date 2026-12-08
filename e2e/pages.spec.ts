@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { DOCTOR_ID, axeViolations, expectNoHorizontalScroll, mockApi, users } from './helpers';
+import { APPOINTMENT_ID, DOCTOR_ID, axeViolations, expectNoHorizontalScroll, mockApi, users } from './helpers';
 
 const pages: { path: string; heading: string; session?: 'signedIn' | 'signedOut' | 'mfaSetup'; roles?: string[] }[] = [
   { path: '/sign-in', heading: 'MediConnect Console', session: 'signedOut' as const },
@@ -14,6 +14,8 @@ const pages: { path: string; heading: string; session?: 'signedIn' | 'signedOut'
   { path: `/doctors/${DOCTOR_ID}`, heading: 'Dr. Ana Reyes', roles: ['MEDICAL_ADMIN'] },
   { path: '/search', heading: 'Search', roles: ['MEDICAL_ADMIN'] },
   { path: '/refunds', heading: 'Refunds', roles: ['FINANCE_OFFICER'] },
+  { path: '/appointments', heading: 'Appointments', roles: ['CLINIC_STAFF'] },
+  { path: `/appointments/${APPOINTMENT_ID}`, heading: 'Appointment MC-TEST01', roles: ['CLINIC_MANAGER'] },
   { path: '/clinics', heading: 'Clinics' },
   { path: '/clinics/01a1ec01-0000-7000-8000-00000000c001', heading: 'Santos Family Clinic' },
   { path: '/clinics/01a1ec01-0000-7000-8000-00000000c001', heading: 'Santos Family Clinic', roles: ['CLINIC_STAFF'] },

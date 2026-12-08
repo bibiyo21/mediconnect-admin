@@ -57,6 +57,22 @@ export const refunds = [
   refundRow(3, { status: 'FAILED', needs_review_at: '2026-12-02T02:00:00Z', approved_at: '2026-12-01T03:00:00Z', decision_note: 'Checked the cancellation', can_decide: false }),
 ];
 
+// Clinic appointment queue (D-22b); synthetic people and identifiers only.
+export const APPOINTMENT_ID = '01a1ef01-0000-7000-8000-00000000a001';
+export const appointment = {
+  id: APPOINTMENT_ID, reference_code: 'MC-TEST01', status: 'CONFIRMED', consultation_type: 'IN_PERSON',
+  starts_at: '2027-01-11T01:00:00Z', ends_at: '2027-01-11T01:20:00Z', timezone: 'Asia/Manila',
+  patient: { id: 'pp1', first_name: 'Testa', last_name: 'Patient' }, doctor: { id: 'dp1', display_name: 'Dr. Ana Reyes' },
+  location: { id: '01a1ec01-0000-7000-8000-00000000l001', name: 'Makati branch', clinic_id: '01a1ec01-0000-7000-8000-00000000c001', clinic_name: 'Santos Family Clinic' },
+  service: { id: 'ds1', name: 'Consultation' }, payer_type: 'SELF_PAY', fee: { amount: 50_000, currency: 'PHP' }, hold_expires_at: null,
+  cancelled_by_party: null, cancellation_reason: null, refund_eligibility: null, needs_rescheduling: true, checked_in_at: null,
+};
+const slot = (n: number, starts: string, mode = 'mode1') => ({
+  slot_id: `01a1ef01-0000-7000-8000-00000000500${n}`, starts_at: starts, ends_at: starts, local_date: starts.slice(0, 10), timezone: 'Asia/Manila',
+  clinic_location_id: appointment.location.id, doctor_service_id: 'ds1', service_name: 'Consultation', consultation_type: 'IN_PERSON', doctor_service_mode_id: mode,
+});
+export const slots = [slot(1, '2027-01-12T02:00:00Z'), slot(2, '2027-01-12T03:00:00Z'), slot(3, '2027-01-12T05:00:00Z', 'other-mode')];
+
 type Session = 'signedIn' | 'signedOut' | 'mfaSetup';
 
 /**
@@ -246,6 +262,24 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     refundRows = refundRows.map((x) => (x.id === id ? updated : x));
     return r.fulfill(ok(updated));
   });
+
+  // Appointment queue: the detail changes as proposals are sent and withdrawn.
+  let proposal: Record<string, unknown> | null = null;
+  const detail = () => ({
+    ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: proposal,
+    // check_in and cancel are offered by the API but are not part of this screen.
+    allowed_actions: ['cancel', 'check_in', proposal ? 'withdraw_reschedule' : 'propose_reschedule'],
+  });
+  await page.route(/\/api\/v1\/appointments(\?.*)?$/, (r) => r.fulfill(ok([appointment], { next_cursor: null })));
+  await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(ok(detail())));
+  await page.route(/\/api\/v1\/doctors\/[^/]+\/availability(\?.*)?$/, (r) => r.fulfill(ok(slots)));
+  await page.route(/\/api\/v1\/appointments\/[^/]+\/reschedule-proposals$/, (r) => {
+    const { slot_id } = r.request().postDataJSON() as { slot_id: string };
+    const chosen = slots.find((s) => s.slot_id === slot_id)!;
+    proposal = { id: '01a1ef01-0000-7000-8000-00000000f001', proposed_by: 'CLINIC', starts_at: chosen.starts_at, ends_at: chosen.ends_at, expires_at: '2027-01-10T01:00:00Z', free_cancel_until_if_accepted: null };
+    return r.fulfill(json(201, { success: true, data: detail(), meta: {}, message: null }));
+  });
+  await page.route(/\/api\/v1\/appointments\/[^/]+\/reschedule-proposals\/[^/]+\/withdraw$/, (r) => { proposal = null; return r.fulfill(ok(detail())); });
 
   // Search curation (3.4); test fixtures only.
   let zeroResults = [{ id: 'zr1', query: 'kardyolohista', collection: 'doctors', occurrences: 7, first_seen_at: '2026-11-18T02:00:00Z', last_seen_at: '2026-11-20T01:00:00Z', status: 'NEW' }];

@@ -11,6 +11,7 @@ const NAV = [
   { href: '/', label: 'Overview', roles: ['SUPER_ADMIN', 'ADMIN', 'MEDICAL_ADMIN', 'SUPPORT_AGENT'] },
   { href: '/users', label: 'Users', roles: ['SUPER_ADMIN', 'ADMIN', 'MEDICAL_ADMIN', 'SUPPORT_AGENT'] },
   { href: '/clinics', label: 'Clinics', roles: ['SUPER_ADMIN', 'ADMIN', 'CLINIC_MANAGER', 'CLINIC_STAFF'] },
+  { href: '/appointments', label: 'Appointments', roles: ['CLINIC_MANAGER', 'CLINIC_STAFF'] },
   { href: '/doctors', label: 'Doctors', roles: ['SUPER_ADMIN', 'MEDICAL_ADMIN'] },
   { href: '/specialties', label: 'Specialties', roles: ['SUPER_ADMIN', 'MEDICAL_ADMIN'] },
   { href: '/refunds', label: 'Refunds', roles: ['SUPER_ADMIN', 'FINANCE_OFFICER'] }, // refunds.approve

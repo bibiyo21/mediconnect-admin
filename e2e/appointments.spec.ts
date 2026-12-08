@@ -1,0 +1,200 @@
+import { expect, test, type Page, type Request } from '@playwright/test';
+import { APPOINTMENT_ID, appointment, axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+
+const PROPOSE_URL = /\/appointments\/[^/]+\/reschedule-proposals$/;
+const LIST_URL = /\/api\/v1\/appointments(\?.*)?$/;
+
+const json = (status: number, body: unknown) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const error = (status: number, code: string, message = 'x') => json(status, { success: false, message, errors: {}, code, request_id: null });
+
+async function openDetail(page: Page) {
+  await mockApi(page, { roles: ['CLINIC_STAFF'] });
+  await page.goto(`/appointments/${APPOINTMENT_ID}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Appointment MC-TEST01' })).toBeVisible({ timeout: 60_000 });
+}
+
+function writes(page: Page): Request[] {
+  const sent: Request[] = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/appointments/')) sent.push(r); });
+  return sent;
+}
+
+async function review(page: Page) {
+  await page.getByRole('radio', { name: /10:00/ }).check();
+  await page.getByRole('button', { name: 'Review proposal' }).click();
+  return page.getByRole('dialog', { name: 'Propose this time?' });
+}
+
+test('list: filters go to the API, nothing goes into the page URL or storage', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_STAFF'] });
+  const queries: URLSearchParams[] = [];
+  page.on('request', (r) => { if (LIST_URL.test(r.url())) queries.push(new URL(r.url()).searchParams); });
+  await page.goto('/appointments');
+  const table = page.getByRole('region', { name: 'Appointments table' });
+  await expect(table).toContainText('Testa Patient', { timeout: 60_000 });
+  await expect(table).toContainText('Needs a new time');
+  expect(queries[0].get('as')).toBe('clinic');
+  expect(queries[0].get('clinic_id')).toBe(appointment.location.clinic_id);
+  expect(queries[0].get('from')).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\+08:00$/);
+
+  await page.getByLabel('Location').selectOption({ label: 'Makati branch' });
+  await page.getByLabel('Status').selectOption('CONFIRMED');
+  await page.getByLabel('From date').fill('2027-01-11');
+  await page.getByLabel('To date').fill('2027-01-11');
+  await expect.poll(() => queries.at(-1)?.get('to')).toBe('2027-01-12T00:00:00+08:00');
+  expect(queries.at(-1)!.get('clinic_location_id')).toBe(appointment.location.id);
+  expect(queries.at(-1)!.get('status')).toBe('CONFIRMED');
+
+  await page.getByLabel('To date').fill('2027-01-01');
+  await expect(page.getByText('on or after the From date')).toBeVisible();
+  expect(new URL(page.url()).search).toBe('');
+  await page.getByLabel('To date').fill('');
+
+  await table.getByRole('link').first().click();
+  await expect(page).toHaveURL(new RegExp(`/appointments/${APPOINTMENT_ID}$`));
+  expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toContain('Testa');
+  await page.getByRole('link', { name: 'Back to appointments' }).click();
+  await expect(page.getByLabel('From date')).toHaveValue('2027-01-11');
+});
+
+test('list: paging, empty and error states', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  let mode: 'fail' | 'empty' | 'paged' = 'fail';
+  await page.route(LIST_URL, (r) => {
+    if (mode === 'fail') return r.fulfill(error(500, 'SERVER_ERROR'));
+    const cursor = new URL(r.request().url()).searchParams.get('cursor');
+    const rows = mode === 'empty' ? [] : [{ ...appointment, patient: { id: 'p', first_name: cursor ? 'Second' : 'First', last_name: 'Page' } }];
+    return r.fulfill(json(200, { success: true, data: rows, meta: { next_cursor: mode === 'paged' && !cursor ? 'next1' : null }, message: null }));
+  });
+  await page.goto('/appointments');
+  await expect(page.getByText('Something went wrong on our side')).toBeVisible({ timeout: 60_000 });
+  mode = 'empty';
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('No appointments match these filters.')).toBeVisible();
+  mode = 'paged';
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('Second Page')).toBeVisible();
+  await page.getByRole('button', { name: 'Previous' }).click();
+  await expect(page.getByText('First Page')).toBeVisible();
+});
+
+test('propose then withdraw; only same-mode times and only proposal actions', async ({ page }) => {
+  await openDetail(page);
+  const sent = writes(page);
+  await expect(page.getByRole('radio')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /cancel appointment|check in|no.show/i })).toHaveCount(0);
+  const dialog = await review(page);
+  await expect(dialog).toContainText('Nothing moves unless the patient or guardian accepts');
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+  await dialog.getByRole('button', { name: 'Send proposal' }).click();
+
+  await expect(page.getByText('Proposal sent.')).toBeVisible();
+  const card = page.getByRole('region', { name: 'Proposed new time' });
+  await expect(card).toContainText('Waiting for the patient');
+  await expect(page.getByRole('button', { name: 'Review proposal' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Withdraw proposal' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Withdraw proposal' }).click();
+  await expect(page.getByText('Proposal withdrawn.')).toBeVisible();
+  await expect(card).toHaveCount(0);
+
+  expect(sent).toHaveLength(2);
+  expect(sent[0].postDataJSON()).toEqual({ slot_id: '01a1ef01-0000-7000-8000-000000005001' });
+  expect(sent[0].headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+  expect(sent[1].url()).toMatch(/\/withdraw$/);
+  expect(sent[1].headers()['idempotency-key']).not.toBe(sent[0].headers()['idempotency-key']);
+});
+
+test('unknown outcome: the retry repeats the same key and body, even after closing the dialog', async ({ page }) => {
+  await openDetail(page);
+  const sent = writes(page);
+  let calls = 0;
+  await page.route(PROPOSE_URL, (r) => (++calls === 1 ? r.abort('connectionreset') : r.fallback()));
+  let dialog = await review(page);
+  await dialog.getByRole('button', { name: 'Send proposal' }).click();
+  await expect(dialog).toContainText('We do not know if your request went through');
+  await dialog.getByRole('button', { name: 'Close and check' }).click();
+  await expect(page.getByRole('button', { name: 'Review proposal' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Try proposal again' }).click();
+  dialog = page.getByRole('dialog', { name: 'Propose this time?' });
+  await dialog.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Proposal sent.')).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1].headers()['idempotency-key']).toBe(sent[0].headers()['idempotency-key']);
+  expect(sent[1].postData()).toBe(sent[0].postData());
+});
+
+test('retry after a server error that is refused says the earlier request may have done it', async ({ page }) => {
+  await openDetail(page);
+  let calls = 0;
+  await page.route(PROPOSE_URL, (r) => r.fulfill(++calls === 1 ? error(500, 'SERVER_ERROR') : error(409, 'INVALID_STATE_TRANSITION', 'A new time is already waiting for the patient.')));
+  const dialog = await review(page);
+  await dialog.getByRole('button', { name: 'Send proposal' }).click();
+  await dialog.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Your earlier request may be what changed this')).toBeVisible();
+  await expect(page.getByText('changed nothing')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+for (const c of [
+  { name: 'time taken', response: error(409, 'SLOT_UNAVAILABLE', 'This time is no longer available. Please choose another.'), text: 'Your request changed nothing: This time is no longer available' },
+  { name: 'changed fee', response: error(409, 'INVALID_STATE_TRANSITION', 'The fee for this service has changed, so the appointment cannot be moved.'), text: 'The fee for this service has changed' },
+  { name: 'forbidden', response: error(403, 'FORBIDDEN'), text: 'You are not allowed to do this for this appointment' },
+  { name: 'access changed', response: error(403, 'IDEMPOTENCY_AUTHORITY_CHANGED'), text: 'may have gone through' },
+]) {
+  test(`${c.name} closes the dialog and explains`, async ({ page }) => {
+    await openDetail(page);
+    await page.route(PROPOSE_URL, (r) => r.fulfill(c.response));
+    await (await review(page)).getByRole('button', { name: 'Send proposal' }).click();
+    await expect(page.getByText(c.text)).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+}
+
+test('a busy time keeps the dialog; the next try is a new request', async ({ page }) => {
+  await openDetail(page);
+  const sent = writes(page);
+  let calls = 0;
+  await page.route(PROPOSE_URL, (r) => (++calls === 1 ? r.fulfill(error(409, 'CONCURRENT_MODIFICATION')) : r.fallback()));
+  const dialog = await review(page);
+  await dialog.getByRole('button', { name: 'Send proposal' }).click();
+  await expect(dialog).toContainText('Another change is in progress');
+  await dialog.getByRole('button', { name: 'Send proposal' }).click();
+  await expect(page.getByText('Proposal sent.')).toBeVisible();
+  expect(sent[1].headers()['idempotency-key']).not.toBe(sent[0].headers()['idempotency-key']);
+});
+
+test('no open times, and an appointment outside your clinic', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_STAFF'] });
+  await page.route(/\/availability(\?.*)?$/, (r) => r.fulfill(json(200, { success: true, data: [], meta: {}, message: null })));
+  await page.goto(`/appointments/${APPOINTMENT_ID}`);
+  await expect(page.getByText('No open times for this service')).toBeVisible({ timeout: 60_000 });
+  await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(error(404, 'NOT_FOUND', 'Appointment not found.')));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByText('Appointment not found.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review proposal' })).toHaveCount(0);
+});
+
+test('Appointments is in the navigation only for clinic roles', async ({ page }) => {
+  await mockApi(page, { roles: ['ADMIN'] });
+  await page.goto('/audit-logs');
+  await expect(page.getByRole('link', { name: 'Audit logs' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('link', { name: 'Appointments' })).toHaveCount(0);
+});
+
+test('an unanswered proposal is settled once a read shows it', async ({ page }) => {
+  await openDetail(page);
+  await page.route(PROPOSE_URL, (r) => r.abort('connectionreset'));
+  const dialog = await review(page);
+  await dialog.getByRole('button', { name: 'Send proposal' }).click();
+  await expect(dialog).toContainText('We do not know');
+  const reschedule_proposal = { id: 'p1', proposed_by: 'CLINIC', starts_at: '2027-01-12T02:00:00Z', ends_at: '2027-01-12T02:20:00Z', expires_at: '2027-01-10T01:00:00Z', free_cancel_until_if_accepted: null };
+  await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(json(200, { success: true, data: { ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal, allowed_actions: ['withdraw_reschedule'] }, meta: {}, message: null })));
+  await dialog.getByRole('button', { name: 'Close and check' }).click();
+  await expect(page.getByText('Checked: a proposal for that time')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try proposal again' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Withdraw proposal' })).toBeVisible();
+});

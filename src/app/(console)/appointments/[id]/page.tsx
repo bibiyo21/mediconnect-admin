@@ -1,0 +1,261 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
+import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, unwrap, userMessage } from '@/lib/api';
+import { addDays, APPOINTMENT_STATUS, manilaToday, patientName, type AppointmentDetail } from '@/lib/appointments';
+import { formatMoney, outcomeUnknown } from '@/lib/refunds';
+import { useLoad } from '@/lib/useLoad';
+
+type Action = { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string };
+/** An action that was sent and got no usable answer. A retry must repeat it exactly. */
+type Pending = Action & { key: string };
+type Outcome = { tone: 'success' | 'warning' | 'error'; text: string };
+
+/** One appointment, and proposing or withdrawing a new time for it (D-22b). Nothing moves without the patient. */
+export default function Appointment() {
+  const { id } = useParams<{ id: string }>();
+  const [open, setOpen] = useState<Action | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [slotsVersion, setSlotsVersion] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const outcomeBox = useRef<HTMLDivElement>(null);
+
+  const { data, error: loadError, loading, reload } = useLoad(async () => {
+    const a = unwrap(await api.GET('/appointments/{id}', { params: { path: { id } } })) as AppointmentDetail;
+    // A read that shows the wanted result settles an unanswered attempt.
+    setPending((p) => {
+      if (!p) return p;
+      const proposal = a.reschedule_proposal;
+      if (p.kind === 'propose' && proposal?.starts_at === p.startsAt) {
+        setOutcome({ tone: 'success', text: 'Checked: a proposal for that time is now waiting for the patient.' });
+        return null;
+      }
+      if (p.kind === 'withdraw' && proposal?.id !== p.proposalId) {
+        setOutcome({ tone: 'success', text: 'Checked: that proposal is no longer open.' });
+        return null;
+      }
+      return p;
+    });
+    return a;
+  }, [id]);
+
+  useEffect(() => {
+    if (open && !dialog.current?.open) dialog.current?.showModal();
+    if (!open && dialog.current?.open) dialog.current.close();
+  }, [open]);
+
+  // The button that was used may be gone, so focus follows the result.
+  useEffect(() => {
+    if (outcome) outcomeBox.current?.focus();
+  }, [outcome]);
+
+  const start = (action: Action) => {
+    setError(null);
+    setOutcome(null);
+    setOpen(action);
+  };
+
+  /** Settled one way or another: close, say what happened and read the appointment again. */
+  const finish = (result: Outcome) => {
+    setPending(null);
+    setOpen(null);
+    setOutcome(result);
+    setSlotsVersion((v) => v + 1);
+    reload();
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!open || busy) return;
+    const earlier = pending;
+    const attempt: Pending = earlier ?? { ...open, key: newIdempotencyKey() };
+    // A plain header: the generated contract does not declare it on these two routes.
+    const headers = { 'Idempotency-Key': attempt.key };
+    let sent = false;
+    setBusy(true);
+    setError(null);
+    try {
+      await prepareWrites();
+      sent = true;
+      unwrap(attempt.kind === 'propose'
+        ? await api.POST('/appointments/{id}/reschedule-proposals', { params: { path: { id } }, headers, body: { slot_id: attempt.slotId } })
+        : await api.POST('/appointments/{id}/reschedule-proposals/{proposalId}/withdraw', { params: { path: { id, proposalId: attempt.proposalId } }, headers }));
+      finish({ tone: 'success', text: attempt.kind === 'propose'
+        ? 'Proposal sent. The appointment has not moved; it moves only if the patient or guardian accepts.'
+        : 'Proposal withdrawn. The appointment stays at its current time.' });
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : null;
+      const status = e instanceof ApiError ? e.status : null;
+      const refused = code === 'INVALID_STATE_TRANSITION' || code === 'SLOT_UNAVAILABLE' || status === 404;
+      if (code === 'IDEMPOTENCY_AUTHORITY_CHANGED' || (earlier && status === 403)) {
+        finish({ tone: 'warning', text: 'Your access changed. Your earlier request may have gone through. Check this appointment before doing anything else.' });
+      } else if (refused) {
+        // A server error can follow a saved change, so on a retry the refusal may be caused by our own first try.
+        finish({ tone: 'warning', text: earlier
+          ? `${userMessage(e)} Your earlier request may be what changed this. Check the appointment below before doing anything else.`
+          : `Your request changed nothing: ${userMessage(e)}` });
+      } else if (status === 403) {
+        finish({ tone: 'error', text: 'You are not allowed to do this for this appointment. Nothing was changed.' });
+      } else {
+        if (sent && outcomeUnknown(e)) setPending(attempt);
+        setError(e);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const a = data;
+  const proposal = a?.reschedule_proposal ?? null;
+  const can = (name: AppointmentDetail['allowed_actions'][number]) => Boolean(a?.allowed_actions.includes(name));
+  const when = (iso: string) => formatDateTime(iso, a?.timezone);
+
+  return (
+    <>
+      <PageHeader
+        title={a ? `Appointment ${a.reference_code}` : 'Appointment'}
+        actions={<><Link href="/appointments" className="button-link">Back to appointments</Link><Button variant="secondary" onClick={reload} loading={loading && Boolean(a)}>Refresh</Button></>}
+      />
+
+      <div ref={outcomeBox} tabIndex={-1} className="outcome">
+        {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
+      </div>
+
+      {loading && !a ? <StateMessage state="loading" message="Loading the appointment" /> : null}
+      {loadError ? <StateMessage state="error" message={userMessage(loadError)} onRetry={reload} /> : null}
+
+      {a && !loadError ? (
+        <>
+          <Card title="Details">
+            <div className="badges">
+              <Badge tone={APPOINTMENT_STATUS[a.status].tone}>{APPOINTMENT_STATUS[a.status].label}</Badge>
+              {a.needs_rescheduling ? <Badge tone="warning">Needs a new time</Badge> : null}
+            </div>
+            <dl className="details">
+              <dt>Time</dt><dd>{when(a.starts_at)} ({a.timezone})</dd>
+              <dt>Patient</dt><dd>{patientName(a)}</dd>
+              <dt>Doctor</dt><dd>{a.doctor.display_name}</dd>
+              <dt>Service</dt><dd>{a.service.name}</dd>
+              <dt>Location</dt><dd>{a.location?.name ?? 'Online'}</dd>
+              <dt>Fee at booking</dt><dd>{formatMoney(a.fee)}</dd>
+            </dl>
+          </Card>
+
+          {proposal ? (
+            <Card title="Proposed new time">
+              <p><Badge tone="warning">Waiting for the patient</Badge></p>
+              <dl className="details">
+                <dt>Proposed time</dt><dd>{when(proposal.starts_at)} ({a.timezone})</dd>
+                <dt>Proposed by</dt><dd>{proposal.proposed_by === 'DOCTOR' ? 'Doctor' : 'Clinic'}</dd>
+                <dt>Answer by</dt><dd>{when(proposal.expires_at)}</dd>
+              </dl>
+              <p className="muted">The appointment has not moved. It moves only if the patient or guardian accepts.</p>
+            </Card>
+          ) : null}
+
+          {pending ? (
+            <>
+              <Notice tone="warning">No answer to your {pending.kind === 'propose' ? 'proposal' : 'withdrawal'} yet. It may or may not have gone through.</Notice>
+              <div className="row-actions">
+                <Button variant="secondary" onClick={() => start(pending)}>Try {pending.kind === 'propose' ? 'proposal' : 'withdrawal'} again</Button>
+              </div>
+            </>
+          ) : proposal && can('withdraw_reschedule') ? (
+            <div className="row-actions">
+              <Button variant="danger" disabled={loading} onClick={() => start({ kind: 'withdraw', proposalId: proposal.id, startsAt: proposal.starts_at })}>Withdraw proposal</Button>
+            </div>
+          ) : can('propose_reschedule') ? (
+            <ProposeCard appointment={a} version={slotsVersion} disabled={loading} onPropose={(slotId, startsAt) => start({ kind: 'propose', slotId, startsAt })} />
+          ) : (
+            <p className="muted">A new time cannot be proposed for this appointment from your account.</p>
+          )}
+        </>
+      ) : null}
+
+      <dialog ref={dialog} className="dialog" aria-labelledby="confirm-title" onCancel={(e) => { e.preventDefault(); if (!busy) setOpen(null); }}>
+        {open && a ? (
+          <form onSubmit={submit} className="stack">
+            <h2 id="confirm-title">{open.kind === 'propose' ? 'Propose this time?' : 'Withdraw this proposal?'}</h2>
+            <p>
+              {open.kind === 'propose'
+                ? <>From {when(a.starts_at)} to <strong>{when(open.startsAt)}</strong>. Nothing moves unless the patient or guardian accepts. The new time is held for up to 24 hours, less if it is soon.</>
+                : <>The proposed time <strong>{when(open.startsAt)}</strong> is released. The appointment stays at {when(a.starts_at)}.</>}
+            </p>
+            {pending ? <Notice tone="warning">We do not know if your request went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}
+            {error ? <Notice tone="error">{error instanceof ApiError && error.code === 'CONCURRENT_MODIFICATION' ? 'Another change is in progress. Please try again.' : userMessage(error)}</Notice> : null}
+            <div className="dialog__actions">
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => { setOpen(null); if (pending) reload(); }}>{pending ? 'Close and check' : 'Cancel'}</Button>
+              <Button type="submit" loading={busy}>{pending ? 'Try again' : open.kind === 'propose' ? 'Send proposal' : 'Withdraw proposal'}</Button>
+            </div>
+          </form>
+        ) : null}
+      </dialog>
+    </>
+  );
+}
+
+const SPAN_DAYS = 14;
+
+/**
+ * Open times of the same doctor, service mode and location. Availability carries no fee, so a changed fee is
+ * only refused by the server when the proposal is sent.
+ */
+function ProposeCard({ appointment, version, disabled, onPropose }: { appointment: AppointmentDetail; version: number; disabled: boolean; onPropose: (slotId: string, startsAt: string) => void }) {
+  const [from, setFrom] = useState(manilaToday);
+  const [day, setDay] = useState('');
+  const [slotId, setSlotId] = useState('');
+  const { doctor, location, consultation_type, doctor_service_mode_id, starts_at } = appointment;
+
+  const { data, error, loading, reload } = useLoad(async () => {
+    const slots = unwrap(await api.GET('/doctors/{doctorId}/availability', { params: { path: { doctorId: doctor.id }, query: {
+      from, to: addDays(from, SPAN_DAYS - 1), consultation_type, ...(location ? { clinic_location_id: location.id } : {}),
+    } } }));
+    return slots.filter((s) => s.doctor_service_mode_id === doctor_service_mode_id && s.starts_at !== starts_at);
+  }, [from, version, doctor.id, doctor_service_mode_id, starts_at]);
+
+  const slots = data ?? [];
+  const days = [...new Set(slots.map((s) => s.local_date))];
+  const shownDay = days.includes(day) ? day : (days[0] ?? '');
+  const times = slots.filter((s) => s.local_date === shownDay);
+  const chosen = times.find((s) => s.slot_id === slotId);
+  const time = (iso: string) => new Intl.DateTimeFormat('en-PH', { timeZone: appointment.timezone, timeStyle: 'short' }).format(new Date(iso));
+  const dayLabel = (date: string) => new Intl.DateTimeFormat('en-PH', { timeZone: 'UTC', dateStyle: 'full' }).format(new Date(`${date}T00:00:00Z`));
+
+  return (
+    <Card title="Propose a new time">
+      <p className="muted">Same doctor, service and fee. For anything else, the booking has to be cancelled and made again.</p>
+      <div className="filters">
+        <TextField label="Show times from" type="date" value={from} min={manilaToday()} onChange={(e) => { if (e.target.value) { setFrom(e.target.value); setSlotId(''); } }} />
+        {!loading && !error && days.length > 0 ? (
+          <SelectField label="Day" value={shownDay} onChange={(e) => { setDay(e.target.value); setSlotId(''); }}>
+            {days.map((d) => <option key={d} value={d}>{dayLabel(d)}</option>)}
+          </SelectField>
+        ) : null}
+      </div>
+      {loading ? <StateMessage state="loading" message="Loading open times" /> : null}
+      {!loading && error ? <StateMessage state="error" message={userMessage(error)} onRetry={reload} /> : null}
+      {!loading && !error && data && days.length === 0 ? <StateMessage state="empty" message={`No open times for this service in the ${SPAN_DAYS} days from this date. Try a later date.`} /> : null}
+      {!loading && !error && times.length > 0 ? (
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (chosen) onPropose(chosen.slot_id, chosen.starts_at); }}>
+          <fieldset className="checks">
+            <legend>Time ({appointment.timezone})</legend>
+            {times.map((s) => (
+              <label key={s.slot_id} className="check">
+                <input type="radio" name="slot" value={s.slot_id} checked={slotId === s.slot_id} onChange={() => setSlotId(s.slot_id)} />
+                {time(s.starts_at)}
+              </label>
+            ))}
+          </fieldset>
+          <p className="muted">Times can change until the proposal is sent.</p>
+          <div className="row-actions"><Button type="submit" disabled={disabled || !chosen}>Review proposal</Button></div>
+        </form>
+      ) : null}
+    </Card>
+  );
+}
