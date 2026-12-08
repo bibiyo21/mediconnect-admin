@@ -21,18 +21,18 @@ jobs:
       run:
         working-directory: admin
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           path: admin
       # Apps link to ../shared packages (link: dependencies) until they are published.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           repository: bibiyo21/mediconnect-shared
           path: shared
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 12.21.0
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -52,7 +52,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Browser tests (Playwright + axe, API mocked)
         run: pnpm e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
