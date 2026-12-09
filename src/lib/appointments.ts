@@ -1,4 +1,5 @@
 import type { components } from '@mediconnect/api-client';
+import { ApiError } from '@mediconnect/api-client';
 
 export type Appointment = components['schemas']['AppointmentResource'];
 export type AppointmentDetail = components['schemas']['AppointmentDetailResource'];
@@ -27,4 +28,22 @@ export function addDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * The API offers "complete" only to the treating doctor or clinic staff of the location, and only while the patient is
+ * checked in or being seen. The generated type does not list "complete" yet, so the check reads the array as strings.
+ */
+export const canComplete = (a: Pick<AppointmentDetail, 'allowed_actions'> | null | undefined): boolean =>
+  Boolean(a && (a.allowed_actions as readonly string[]).includes('complete'));
+
+/**
+ * A completion refused because the appointment is no longer what the page showed (409 with `errors.current_status`):
+ * plain text naming the status it has now, else null.
+ */
+export function completeRefusalText(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'INVALID_STATE_TRANSITION') return null;
+  const current = error.errors.current_status?.[0];
+  if (!current || !(current in APPOINTMENT_STATUS)) return null;
+  return `This visit is now ${APPOINTMENT_STATUS[current as AppointmentStatus].label.toLowerCase()}.`;
 }

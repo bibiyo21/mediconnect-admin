@@ -5,11 +5,11 @@ import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, unwrap, userMessage } from '@/lib/api';
-import { addDays, APPOINTMENT_STATUS, manilaToday, patientName, type AppointmentDetail } from '@/lib/appointments';
+import { addDays, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, patientName, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
 import { formatMoney, outcomeUnknown } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
 
-type Action = { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'no_show' };
+type Action = { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
 /** An action that was sent and got no usable answer. A retry must repeat it exactly. */
 type Pending = Action & { key: string };
 type Outcome = { tone: 'success' | 'warning' | 'error'; text: string };
@@ -19,6 +19,7 @@ const COPY: Record<Action['kind'], { noun: string; title: string; confirm: strin
   withdraw: { noun: 'withdrawal', title: 'Withdraw this proposal?', confirm: 'Withdraw proposal', done: 'Proposal withdrawn. The appointment stays at its current time.' },
   check_in: { noun: 'check-in', title: 'Check in this patient?', confirm: 'Check in', done: 'Patient checked in.' },
   no_show: { noun: 'no-show', title: 'Mark as no-show?', confirm: 'Mark as no-show', done: 'Marked as no-show.' },
+  complete: { noun: 'completion', title: 'Mark this visit completed?', confirm: 'Mark visit completed', done: 'Visit marked completed.' },
 };
 
 /** One appointment: front desk check-in and no-show, and proposing or withdrawing a new time (D-22b; nothing moves without the patient). */
@@ -28,6 +29,7 @@ export default function Appointment() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false); // a second click lands before the re-render that disables the button
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [slotsVersion, setSlotsVersion] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -53,6 +55,10 @@ export default function Appointment() {
       }
       if (p.kind === 'no_show' && a.status === 'NO_SHOW') {
         setOutcome({ tone: 'success', text: 'Checked: this appointment is now marked as no-show.' });
+        return null;
+      }
+      if (p.kind === 'complete' && a.status === 'COMPLETED') {
+        setOutcome({ tone: 'success', text: 'Checked: this visit is now completed.' });
         return null;
       }
       return p;
@@ -87,7 +93,8 @@ export default function Appointment() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!open || busy) return;
+    if (!open || busyRef.current) return;
+    busyRef.current = true;
     const earlier = pending;
     const attempt: Pending = earlier ?? { ...open, key: newIdempotencyKey() };
     const header = { 'Idempotency-Key': attempt.key };
@@ -104,14 +111,20 @@ export default function Appointment() {
           ? await api.POST('/appointments/{id}/reschedule-proposals/{proposalId}/withdraw', { params: { path: { id, proposalId: attempt.proposalId }, header } })
           : attempt.kind === 'check_in'
             ? await api.POST('/appointments/{id}/check-in', path)
-            : await api.POST('/appointments/{id}/no-show', path));
+            : attempt.kind === 'complete'
+              ? await api.POST('/appointments/{id}/complete', { ...path, body: { expected_status: attempt.expectedStatus } })
+              : await api.POST('/appointments/{id}/no-show', path));
       finish({ tone: 'success', text: COPY[attempt.kind].done });
     } catch (e) {
       const code = e instanceof ApiError ? e.code : null;
       const status = e instanceof ApiError ? e.status : null;
       const refused = code === 'INVALID_STATE_TRANSITION' || code === 'SLOT_UNAVAILABLE' || status === 404;
+      const changed = attempt.kind === 'complete' ? completeRefusalText(e) : null;
       if (code === 'IDEMPOTENCY_AUTHORITY_CHANGED' || (earlier && status === 403)) {
         finish({ tone: 'warning', text: 'Your access changed. Your earlier request may have gone through. Check this appointment before doing anything else.' });
+      } else if (changed) {
+        // The visit is no longer what the page showed: say what it is now and read it again.
+        finish({ tone: 'warning', text: earlier ? `${changed} Your earlier request may be what changed this.` : changed });
       } else if (refused) {
         // A server error can follow a saved change, so on a retry the refusal may be caused by our own first try.
         finish({ tone: 'warning', text: earlier
@@ -124,6 +137,7 @@ export default function Appointment() {
         setError(e);
       }
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -176,8 +190,9 @@ export default function Appointment() {
             </Card>
           ) : null}
 
-          {!pending && (can('check_in') || can('no_show')) ? (
+          {!pending && (can('check_in') || can('no_show') || canComplete(a)) ? (
             <div className="row-actions">
+              {canComplete(a) ? <Button disabled={loading} onClick={() => start({ kind: 'complete', expectedStatus: a.status })}>Mark visit completed</Button> : null}
               {can('check_in') ? <Button disabled={loading} onClick={() => start({ kind: 'check_in' })}>Check in</Button> : null}
               {can('no_show') ? <Button variant="danger" disabled={loading} onClick={() => start({ kind: 'no_show' })}>Mark as no-show</Button> : null}
             </div>
@@ -212,6 +227,7 @@ export default function Appointment() {
               {open.kind === 'check_in' ? <>{patientName(a)} has arrived for <strong>{when(a.starts_at)}</strong>. This cannot be undone here.</> : null}
               {open.kind === 'no_show' && a.status === 'CHECKED_IN' ? <>{patientName(a)} was checked in for <strong>{when(a.starts_at)}</strong> but left before being seen. The time is released, and any refund follows the no-show rules of the booking. This cannot be undone here.</> : null}
               {open.kind === 'no_show' && a.status !== 'CHECKED_IN' ? <>{patientName(a)} did not attend <strong>{when(a.starts_at)}</strong>. The time is released, and any refund follows the no-show rules of the booking. This cannot be undone here.</> : null}
+              {open.kind === 'complete' ? <>{patientName(a)} was seen for <strong>{when(a.starts_at)}</strong>. This cannot be undone.</> : null}
               {(open.kind === 'check_in' || open.kind === 'no_show') && proposal ? <> The open reschedule proposal for <strong>{when(proposal.starts_at)}</strong> is closed too.</> : null}
             </p>
             {pending ? <Notice tone="warning">We do not know if your request went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}

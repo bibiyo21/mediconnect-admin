@@ -391,3 +391,85 @@ for (const c of [
     await expect(page.getByRole('button', { name: /^Try .* again$/ })).toHaveCount(0);
   });
 }
+
+const COMPLETE_URL = /\/api\/v1\/appointments\/[^/]+\/complete$/;
+
+/** A checked-in visit the API lets this user complete; the mock answers each completion with `answer`. */
+async function openCompletable(page: Page, answer: (calls: number) => { status: number; contentType: string; body: string } | 'apply') {
+  let status = 'CHECKED_IN';
+  let calls = 0;
+  await mockApi(page, { roles: ['CLINIC_STAFF'] });
+  await page.route(DETAIL_URL, (r) => r.fulfill(detailWith(status, status === 'CHECKED_IN' ? ['no_show', 'complete'] : [])));
+  await page.route(COMPLETE_URL, (r) => {
+    const a = answer(++calls);
+    if (a !== 'apply') return r.fulfill(a);
+    status = 'COMPLETED';
+    return r.fulfill(json(200, { success: true, data: { ...appointment, status }, meta: {}, message: null }));
+  });
+  await page.goto(`/appointments/${APPOINTMENT_ID}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Appointment MC-TEST01' })).toBeVisible({ timeout: 60_000 });
+  return { setStatus: (s: string) => { status = s; } };
+}
+
+async function sendComplete(page: Page) {
+  await page.getByRole('button', { name: 'Mark visit completed' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Mark this visit completed?' });
+  await dialog.getByRole('button', { name: 'Mark visit completed' }).click();
+  return dialog;
+}
+
+test('complete: hidden unless the API offers it', async ({ page }) => {
+  await openDetail(page);
+  await expect(page.getByRole('button', { name: 'Check in' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mark visit completed' })).toHaveCount(0);
+});
+
+test('complete: confirm, send the shown status once, then the button is gone', async ({ page }) => {
+  await openCompletable(page, () => 'apply');
+  const sent = writes(page);
+  await page.getByRole('button', { name: 'Mark visit completed' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Mark this visit completed?' });
+  await expect(dialog).toContainText('This cannot be undone.');
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(sent).toHaveLength(0);
+
+  await page.getByRole('button', { name: 'Mark visit completed' }).click();
+  await dialog.getByRole('button', { name: 'Mark visit completed' }).dblclick();
+  await expect(page.getByText('Visit marked completed.')).toBeVisible();
+  await expect(page.locator('.badges')).toContainText('Completed');
+  await expect(page.getByRole('button', { name: 'Mark visit completed' })).toHaveCount(0);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].postDataJSON()).toEqual({ expected_status: 'CHECKED_IN' });
+  expect(sent[0].headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+});
+
+test('complete: a 409 says what the visit is now and reloads it', async ({ page }) => {
+  const visit = await openCompletable(page, () => ({ ...error(409, 'INVALID_STATE_TRANSITION'), body: JSON.stringify({ success: false, message: 'x', code: 'INVALID_STATE_TRANSITION', errors: { current_status: ['NO_SHOW'] }, request_id: null }) }));
+  visit.setStatus('NO_SHOW'); // what the server holds now; the page still shows Checked in until it reads again
+  await sendComplete(page);
+  await expect(page.getByText('This visit is now no-show.')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.badges')).toContainText('No-show');
+  await expect(page.getByRole('button', { name: 'Mark visit completed' })).toHaveCount(0);
+});
+
+test('complete: a 403 says nothing changed', async ({ page }) => {
+  await openCompletable(page, () => error(403, 'FORBIDDEN'));
+  await sendComplete(page);
+  await expect(page.getByText('You are not allowed to do this for this appointment. Nothing was changed.')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('complete: unknown outcome retries with the same key', async ({ page }) => {
+  const sent = writes(page);
+  await openCompletable(page, (n) => (n === 1 ? error(503, 'SERVER_ERROR') : 'apply'));
+  const dialog = await sendComplete(page);
+  await expect(dialog).toContainText('We do not know');
+  await dialog.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Visit marked completed.')).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1].headers()['idempotency-key']).toBe(sent[0].headers()['idempotency-key']);
+  expect(sent[1].postData()).toBe(sent[0].postData());
+});
