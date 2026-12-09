@@ -32,10 +32,10 @@ export function addDays(date: string, days: number): string {
 
 /**
  * The API offers "complete" only to the treating doctor or clinic staff of the location, and only while the patient is
- * checked in or being seen. The generated type does not list "complete" yet, so the check reads the array as strings.
+ * checked in or being seen, and not before the booked start (an earlier try is refused with 409 too_early).
  */
 export const canComplete = (a: Pick<AppointmentDetail, 'allowed_actions'> | null | undefined): boolean =>
-  Boolean(a && (a.allowed_actions as readonly string[]).includes('complete'));
+  Boolean(a?.allowed_actions.includes('complete'));
 
 /**
  * A completion refused because the appointment is no longer what the page showed (409 with `errors.current_status`):
