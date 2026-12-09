@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStepUp } from '@/components/StepUp';
 import { newIdempotencyKey, prepareWrites, StepUpCancelled } from '@/lib/api';
+import { ApiError } from '@/lib/api';
 import { outcomeUnknown } from '@/lib/refunds';
 
 /** A write that was sent and got no usable answer. A retry must repeat it exactly, with the same key. */
@@ -15,6 +16,18 @@ export interface Attempt {
 export type WriteResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: unknown; retried: boolean; skipped?: boolean };
+
+/**
+ * What to keep after a failed send. A request that may have been applied (no answer, 5xx, "in progress") is kept.
+ * A retry that is turned away before the server looks at it (401, 419, 429) says nothing about the earlier request,
+ * so the earlier attempt stays; a first try that is turned away this way was never applied, so it is dropped.
+ * Any other refusal is a definite answer: the key is dropped and the next try is a new request.
+ */
+export function attemptAfterFailure(attempt: Attempt, isRetry: boolean, sent: boolean, error: unknown): Attempt | null {
+  if (sent && outcomeUnknown(error)) return attempt;
+  if (isRetry && error instanceof ApiError && [401, 419, 429].includes(error.status)) return attempt;
+  return null;
+}
 
 /**
  * One critical write at a time, with step-up. The Idempotency-Key is made once per action and reused on every retry
@@ -58,7 +71,7 @@ export function useGuardedWrite() {
       return { ok: true, value };
     } catch (error) {
       if (error instanceof StepUpCancelled) return { ok: false, error, retried: Boolean(earlier) }; // nothing was sent: keep any earlier attempt
-      hold(sent && outcomeUnknown(error) ? attempt : null);
+      hold(attemptAfterFailure(attempt, Boolean(earlier), sent, error));
       return { ok: false, error, retried: Boolean(earlier) };
     } finally {
       busyRef.current = false;

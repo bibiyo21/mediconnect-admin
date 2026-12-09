@@ -43,15 +43,20 @@ export function inclusiveDays({ from, to }: Period): number {
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
+/** True when the day exists on the calendar (rejects 2026-02-30, which Date.parse would roll forward). */
+function isRealDay(day: string): boolean {
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === day;
+}
+
 /** Checks the period before a request is sent. The API checks it again. */
 export function validatePeriod({ from, to }: Period): PeriodErrors {
   const errors: PeriodErrors = {};
   if (!DAY_PATTERN.test(from)) errors.from = 'Choose a start day.';
   if (!DAY_PATTERN.test(to)) errors.to = 'Choose an end day.';
   if (errors.from || errors.to) return errors;
-  if (Number.isNaN(Date.parse(`${from}T00:00:00Z`)) || Number.isNaN(Date.parse(`${to}T00:00:00Z`))) {
-    return { form: 'That is not a valid date range. Check both days.' };
-  }
+  const impossible = [from, to].filter((day) => !isRealDay(day));
+  if (impossible.length) return { form: 'That is not a real date, for example 30 February. Check both days.' };
   if (from > to) return { to: 'The end day must be on or after the start day.' };
   if (inclusiveDays({ from, to }) > MAX_REPORT_DAYS) {
     return { form: `A report covers at most ${MAX_REPORT_DAYS} days. Choose a shorter period.` };

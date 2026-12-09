@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start -p 3001",
     "lint": "eslint",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "e2e": "playwright test",
     "e2e:wip": "WIP_SHOTS=1 playwright test e2e/wip-shots.spec.ts --project=desktop --project=mobile",
@@ -27,7 +28,8 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "5.1.0"
   },
   "packageManager": "pnpm@12.21.0"
 }
