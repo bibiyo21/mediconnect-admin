@@ -6,7 +6,7 @@ import { api, ApiError, unwrap, userMessage } from '@/lib/api';
 import { APPOINTMENT_STATUS, type AppointmentStatus } from '@/lib/appointments';
 import { STATUS as REFUND_STATUS } from '@/lib/refunds';
 import {
-  BOOKING_NOTE, CAPTURED_NOTE, MAX_REPORT_DAYS, REFUNDS_NOTE, defaultPeriod, formatDay, formatMinor, validatePeriod,
+  BOOKING_NOTE, CAPTURED_NOTE, MAX_REPORT_DAYS, REFUNDS_NOTE, defaultPeriod, formatDay, formatMoney, validatePeriod,
   type OperationalReport, type Period, type PeriodErrors,
 } from '@/lib/reports';
 import { useLoad } from '@/lib/useLoad';
@@ -146,7 +146,7 @@ function ReportBody({ report }: { report: OperationalReport }) {
                       <tr key={row.currency}>
                         <td>{row.currency}</td>
                         <td>{row.count}</td>
-                        <td className="nowrap">{formatMinor(row.amount, row.currency)}</td>
+                        <td className="nowrap">{formatMoney(row)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -176,7 +176,7 @@ function ReportBody({ report }: { report: OperationalReport }) {
                         <td>{REFUND_STATUS[row.status].label}</td>
                         <td>{row.currency}</td>
                         <td>{row.count}</td>
-                        <td className="nowrap">{formatMinor(row.amount, row.currency)}</td>
+                        <td className="nowrap">{formatMoney(row)}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -66,10 +66,10 @@ export const operationalReport = {
     by_status: { PENDING_PAYMENT: 1, PENDING_CONFIRMATION: 0, CONFIRMED: 2, CHECKED_IN: 0, IN_PROGRESS: 0, COMPLETED: 6, CANCELLED: 2, EXPIRED: 1, NO_SHOW: 0, INTERRUPTED: 0 },
   },
   money: {
-    captured: [{ currency: 'PHP', count: 7, amount: 1_234_500 }],
+    captured: [{ currency: 'PHP', count: 7, amount: 1_234_500, formatted: '₱12,345.00' }],
     refunds: [
-      { status: 'SUCCEEDED', currency: 'PHP', count: 1, amount: 50_000 },
-      { status: 'REJECTED', currency: 'PHP', count: 1, amount: 80_000 },
+      { status: 'SUCCEEDED', currency: 'PHP', count: 1, amount: 50_000, formatted: '₱500.00' },
+      { status: 'REJECTED', currency: 'PHP', count: 1, amount: 80_000, formatted: '₱800.00' },
     ],
   },
 };

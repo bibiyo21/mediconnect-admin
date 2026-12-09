@@ -71,6 +71,18 @@ export function formatMinor(amount: number, currency: string): string {
   return new Intl.NumberFormat('en-PH', { style: 'currency', currency }).format(amount / 100);
 }
 
+/** A money row as the report returns it. `formatted` comes from the backend's shared Money object; older payloads may lack it. */
+export interface MoneyRow {
+  amount: number;
+  currency: string;
+  formatted?: string;
+}
+
+/** Display string for a report money row: the backend's `formatted` when present, else formatMinor. */
+export function formatMoney(row: MoneyRow): string {
+  return row.formatted ?? formatMinor(row.amount, row.currency);
+}
+
 export const BOOKING_NOTE = 'Bookings made in this period, shown in the status each one has now.';
 export const CAPTURED_NOTE = 'Gross: payments taken in this period, before any refunds. This is not net revenue. It includes payments that were returned in full.';
 export const REFUNDS_NOTE = 'Refunds requested in this period, shown by their state now. A refund can fall in a later period than its payment, and rejected or failed refunds are listed too. This is not net revenue.';
