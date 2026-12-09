@@ -37,7 +37,7 @@ export default function Appointment() {
         return null;
       }
       if (p.kind === 'withdraw' && proposal?.id !== p.proposalId) {
-        setOutcome({ tone: 'success', text: 'Checked: that proposal is no longer open.' });
+        setOutcome({ tone: 'success', text: 'Checked: that proposal is no longer open (it was withdrawn, answered or expired).' });
         return null;
       }
       return p;
@@ -75,8 +75,7 @@ export default function Appointment() {
     if (!open || busy) return;
     const earlier = pending;
     const attempt: Pending = earlier ?? { ...open, key: newIdempotencyKey() };
-    // A plain header: the generated contract does not declare it on these two routes.
-    const headers = { 'Idempotency-Key': attempt.key };
+    const header = { 'Idempotency-Key': attempt.key };
     let sent = false;
     setBusy(true);
     setError(null);
@@ -84,8 +83,8 @@ export default function Appointment() {
       await prepareWrites();
       sent = true;
       unwrap(attempt.kind === 'propose'
-        ? await api.POST('/appointments/{id}/reschedule-proposals', { params: { path: { id } }, headers, body: { slot_id: attempt.slotId } })
-        : await api.POST('/appointments/{id}/reschedule-proposals/{proposalId}/withdraw', { params: { path: { id, proposalId: attempt.proposalId } }, headers }));
+        ? await api.POST('/appointments/{id}/reschedule-proposals', { params: { path: { id }, header }, body: { slot_id: attempt.slotId } })
+        : await api.POST('/appointments/{id}/reschedule-proposals/{proposalId}/withdraw', { params: { path: { id, proposalId: attempt.proposalId }, header } }));
       finish({ tone: 'success', text: attempt.kind === 'propose'
         ? 'Proposal sent. The appointment has not moved; it moves only if the patient or guardian accepts.'
         : 'Proposal withdrawn. The appointment stays at its current time.' });

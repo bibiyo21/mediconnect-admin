@@ -198,3 +198,85 @@ test('an unanswered proposal is settled once a read shows it', async ({ page }) 
   await expect(page.getByRole('button', { name: 'Try proposal again' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Withdraw proposal' })).toBeVisible();
 });
+
+test('an unanswered withdrawal is settled once a read shows the proposal gone', async ({ page }) => {
+  let current: Record<string, unknown> | null = {
+    id: 'p1', proposed_by: 'CLINIC', starts_at: '2027-01-12T02:00:00Z', ends_at: '2027-01-12T02:20:00Z', expires_at: '2027-01-10T01:00:00Z', free_cancel_until_if_accepted: null,
+  };
+  await mockApi(page, { roles: ['CLINIC_STAFF'] });
+  await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(json(200, { success: true, data: {
+    ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: current,
+    allowed_actions: [current ? 'withdraw_reschedule' : 'propose_reschedule'],
+  }, meta: {}, message: null })));
+  // The withdrawal is applied on the server, but the answer never arrives.
+  await page.route(/\/reschedule-proposals\/[^/]+\/withdraw$/, (r) => { current = null; return r.abort('connectionreset'); });
+  await page.goto(`/appointments/${APPOINTMENT_ID}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Appointment MC-TEST01' })).toBeVisible({ timeout: 60_000 });
+
+  await page.getByRole('button', { name: 'Withdraw proposal' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Withdraw this proposal?' });
+  await dialog.getByRole('button', { name: 'Withdraw proposal' }).click();
+  await expect(dialog).toContainText('We do not know');
+  await dialog.getByRole('button', { name: 'Close and check' }).click();
+
+  await expect(page.getByText('Checked: that proposal is no longer open')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try withdrawal again' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Proposed new time' })).toHaveCount(0);
+});
+
+test('a first try refused as not found says the request changed nothing', async ({ page }) => {
+  await openDetail(page);
+  await page.route(PROPOSE_URL, (r) => r.fulfill(error(404, 'NOT_FOUND', 'Appointment not found.')));
+  await (await review(page)).getByRole('button', { name: 'Send proposal' }).click();
+  await expect(page.getByText('Your request changed nothing: Appointment not found.')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Try proposal again' })).toHaveCount(0);
+});
+
+test('a location filter with no rows says you only see the locations you are assigned to', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_STAFF'] });
+  await page.route(LIST_URL, (r) => {
+    const atLocation = new URL(r.request().url()).searchParams.has('clinic_location_id');
+    return r.fulfill(json(200, { success: true, data: atLocation ? [] : [appointment], meta: { next_cursor: null }, message: null }));
+  });
+  await page.goto('/appointments');
+  await expect(page.getByRole('region', { name: 'Appointments table' })).toContainText('Testa Patient', { timeout: 60_000 });
+  await page.getByLabel('Location').selectOption({ label: 'Makati branch' });
+  await expect(page.getByText('You only see appointments at the locations you are assigned to.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Appointments table' })).toHaveCount(0);
+  expect(await axeViolations(page)).toEqual([]);
+});
+
+for (const c of [
+  { name: 'rate limited', response: error(429, 'RATE_LIMITED', 'Too many attempts.'), text: 'Too many attempts. Please wait a few minutes' },
+  { name: 'session expired', response: error(419, 'SESSION_EXPIRED', 'Your session has expired.'), text: 'Your session has expired.' },
+]) {
+  test(`a retry answered ${c.name} keeps the unanswered key and body`, async ({ page }) => {
+    await openDetail(page);
+    const sent = writes(page);
+    let calls = 0;
+    await page.route(PROPOSE_URL, (r) => {
+      calls += 1;
+      if (calls === 1) return r.abort('connectionreset');
+      if (calls === 2) return r.fulfill(c.response);
+      return r.fallback();
+    });
+    let dialog = await review(page);
+    await dialog.getByRole('button', { name: 'Send proposal' }).click();
+    await expect(dialog).toContainText('We do not know');
+    await dialog.getByRole('button', { name: 'Close and check' }).click();
+    await page.getByRole('button', { name: 'Try proposal again' }).click();
+    dialog = page.getByRole('dialog', { name: 'Propose this time?' });
+    await dialog.getByRole('button', { name: 'Try again' }).click();
+
+    await expect(dialog).toContainText(c.text);
+    await expect(dialog).toContainText('We do not know');
+    await dialog.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByText('Proposal sent.')).toBeVisible();
+
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent.map((r) => r.headers()['idempotency-key'])).size).toBe(1);
+    expect(new Set(sent.map((r) => r.postData())).size).toBe(1);
+    await expect(page.getByText('changed nothing')).toHaveCount(0);
+  });
+}

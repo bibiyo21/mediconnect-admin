@@ -90,7 +90,14 @@ function Queue({ clinics }: { clinics: ClinicSummary[] }) {
 
       {!badRange && list.loading ? <StateMessage state="loading" message="Loading appointments" /> : null}
       {!badRange && !list.loading && list.error ? <StateMessage state="error" message={userMessage(list.error)} onRetry={list.reload} /> : null}
-      {ready && rows.length === 0 ? <StateMessage state="empty" message="No appointments match these filters." /> : null}
+      {ready && rows.length === 0 ? (
+        <StateMessage
+          state="empty"
+          message={locationId
+            ? 'No appointments match these filters. You only see appointments at the locations you are assigned to.'
+            : 'No appointments match these filters.'}
+        />
+      ) : null}
       {ready && rows.length > 0 ? (
         <div className="table-wrap" role="region" aria-label="Appointments table" tabIndex={0}>
           <table className="table">
