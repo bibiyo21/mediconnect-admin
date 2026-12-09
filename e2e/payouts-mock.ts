@@ -48,7 +48,13 @@ export async function mockPayouts(page: Page, { roles = ['FINANCE_OFFICER'], ste
   await mockApi(page, { roles });
   const state: State = { payouts: payouts.map((p) => ({ ...p })), account: accountState ? { ...accountState } : null, withdrawable };
   let steppedUp = !stepUpFirst;
+  /** Mirrors the API: only FINANCE_OFFICER may write payouts or payout accounts (owner, 2026-12-09). */
+  const canWrite = roles.includes('FINANCE_OFFICER');
   const gate = (route: Route) => {
+    if (!canWrite) {
+      void route.fulfill(fail(403, 'FORBIDDEN', 'You do not have permission to change payouts.'));
+      return true;
+    }
     if (steppedUp) return false;
     void route.fulfill(fail(401, 'STEP_UP_REQUIRED', 'Confirm it is you to continue.'));
     return true;

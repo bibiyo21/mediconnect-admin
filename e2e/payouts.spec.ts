@@ -58,13 +58,22 @@ for (const c of [
   });
 }
 
-test('a read-only role sees payouts but no action buttons', async ({ page }) => {
-  await openDetail(page, P.draft, { roles: ['ADMIN'] });
-  await expect(page.getByText('Only finance officers can approve, record or cancel payouts.')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Approve|Cancel payout|Record/ })).toHaveCount(0);
-  await page.goto(`/payouts/doctors/${DOCTOR}`);
-  await expect(page.getByText('Only finance officers can change the account or create payouts.')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Verify this account|Save account|Create payout/ })).toHaveCount(0);
+for (const role of ['ADMIN', 'SUPER_ADMIN']) {
+  test(`${role} is read-only: sees payouts but no action buttons`, async ({ page }) => {
+    await openDetail(page, P.draft, { roles: [role] });
+    await expect(page.getByText('Only finance officers can approve, record or cancel payouts.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Approve|Cancel payout|Record/ })).toHaveCount(0);
+    await page.goto(`/payouts/doctors/${DOCTOR}`);
+    await expect(page.getByText('Only finance officers can change the account or create payouts.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Verify this account|Save account|Create payout/ })).toHaveCount(0);
+  });
+}
+
+test('FINANCE_OFFICER sees the approve and cancel buttons on a draft payout', async ({ page }) => {
+  await openDetail(page, P.draft, { roles: ['FINANCE_OFFICER'] });
+  await expect(page.getByRole('button', { name: /^Approve / })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Cancel / })).toHaveCount(1);
+  await expect(page.getByText('Only finance officers can approve, record or cancel payouts.')).toHaveCount(0);
 });
 
 // ---- list states ----

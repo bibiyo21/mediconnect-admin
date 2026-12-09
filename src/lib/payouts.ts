@@ -19,8 +19,8 @@ export const STATUS: Record<PayoutStatus, { label: string; tone: Tone }> = {
 
 export const METHODS: Record<PayoutAccount['method'], string> = { BANK: 'Bank account', EWALLET: 'E-wallet' };
 
-/** Roles that may change payouts (payouts.process, config/rbac.php). Others with payouts.view only read. The API decides regardless. */
-export const PROCESS_ROLES = ['SUPER_ADMIN', 'FINANCE_OFFICER'];
+/** Roles that may change payouts. Owner decision 2026-12-09: FINANCE_OFFICER only; SUPER_ADMIN and ADMIN are read-only (payouts.view). The API decides regardless. */
+export const PROCESS_ROLES = ['FINANCE_OFFICER'];
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const BANK_REFERENCE = /^[A-Za-z0-9._/-]{6,64}$/;
