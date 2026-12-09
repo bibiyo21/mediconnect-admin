@@ -15,6 +15,8 @@ const NAV = [
   { href: '/doctors', label: 'Doctors', roles: ['SUPER_ADMIN', 'MEDICAL_ADMIN'] },
   { href: '/specialties', label: 'Specialties', roles: ['SUPER_ADMIN', 'MEDICAL_ADMIN'] },
   { href: '/refunds', label: 'Refunds', roles: ['SUPER_ADMIN', 'FINANCE_OFFICER'] }, // refunds.approve
+  // reports.view (config/rbac.php): platform roles, plus clinic managers for their own clinics. Doctors cannot enter the console.
+  { href: '/reports', label: 'Reports', roles: ['SUPER_ADMIN', 'ADMIN', 'MEDICAL_ADMIN', 'FINANCE_OFFICER', 'MODERATOR', 'CLINIC_MANAGER'] },
   { href: '/search', label: 'Search', roles: ['SUPER_ADMIN', 'ADMIN', 'MEDICAL_ADMIN'] },
   { href: '/audit-logs', label: 'Audit logs', roles: ['SUPER_ADMIN', 'ADMIN', 'MEDICAL_ADMIN'] },
   { href: '/settings', label: 'Settings', roles: ['SUPER_ADMIN', 'ADMIN'] },

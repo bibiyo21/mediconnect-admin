@@ -57,6 +57,23 @@ export const refunds = [
   refundRow(3, { status: 'FAILED', needs_review_at: '2026-12-02T02:00:00Z', approved_at: '2026-12-01T03:00:00Z', decision_note: 'Checked the cancellation', can_decide: false }),
 ];
 
+/** Synthetic report (no real data). Amounts are integer centavos. */
+export const operationalReport = {
+  period: { from: '2026-11-10', to: '2026-12-09', timezone: 'Asia/Manila' },
+  scope: 'GLOBAL',
+  bookings: {
+    total: 12, reached_confirmed: 9,
+    by_status: { PENDING_PAYMENT: 1, PENDING_CONFIRMATION: 0, CONFIRMED: 2, CHECKED_IN: 0, IN_PROGRESS: 0, COMPLETED: 6, CANCELLED: 2, EXPIRED: 1, NO_SHOW: 0, INTERRUPTED: 0 },
+  },
+  money: {
+    captured: [{ currency: 'PHP', count: 7, amount: 1_234_500 }],
+    refunds: [
+      { status: 'SUCCEEDED', currency: 'PHP', count: 1, amount: 50_000 },
+      { status: 'REJECTED', currency: 'PHP', count: 1, amount: 80_000 },
+    ],
+  },
+};
+
 // Clinic appointment queue (D-22b); synthetic people and identifiers only.
 export const APPOINTMENT_ID = '01a1ef01-0000-7000-8000-00000000a001';
 export const appointment = {
@@ -118,6 +135,7 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     state = 'signedOut';
     return r.fulfill(ok({}));
   });
+  await page.route(/\/api\/v1\/admin\/reports(\?.*)?$/, (r) => r.fulfill(ok(operationalReport)));
   await page.route('**/api/v1/admin/overview', (r) => r.fulfill(ok({ users: { total: 3, active: 2, suspended: 1, pending_deletion: 1 }, patients: 2, dependents: 1, security_events_24h: 4 })));
   await page.route(/\/api\/v1\/admin\/users(\?.*)?$/, (r) => r.fulfill(ok(users, { page: 1, per_page: 25, total: users.length, last_page: 1 })));
   await page.route(/\/api\/v1\/admin\/users\/[^/]+$/, (r) => {

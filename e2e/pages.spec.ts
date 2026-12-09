@@ -14,6 +14,8 @@ const pages: { path: string; heading: string; session?: 'signedIn' | 'signedOut'
   { path: `/doctors/${DOCTOR_ID}`, heading: 'Dr. Ana Reyes', roles: ['MEDICAL_ADMIN'] },
   { path: '/search', heading: 'Search', roles: ['MEDICAL_ADMIN'] },
   { path: '/refunds', heading: 'Refunds', roles: ['FINANCE_OFFICER'] },
+  { path: '/reports', heading: 'Reports', roles: ['FINANCE_OFFICER'] },
+  { path: '/reports', heading: 'Reports', roles: ['MEDICAL_ADMIN'] },
   { path: '/appointments', heading: 'Appointments', roles: ['CLINIC_STAFF'] },
   { path: `/appointments/${APPOINTMENT_ID}`, heading: 'Appointment MC-TEST01', roles: ['CLINIC_MANAGER'] },
   { path: '/clinics', heading: 'Clinics' },
