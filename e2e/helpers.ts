@@ -263,12 +263,20 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     return r.fulfill(ok(updated));
   });
 
-  // Appointment queue: the detail changes as proposals are sent and withdrawn.
+  // Appointment queue: the detail changes as proposals are sent and withdrawn, and as the front desk acts.
   let proposal: Record<string, unknown> | null = null;
+  let status = appointment.status;
   const detail = () => ({
-    ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: proposal,
-    // check_in and cancel are offered by the API but are not part of this screen.
-    allowed_actions: ['cancel', 'check_in', proposal ? 'withdraw_reschedule' : 'propose_reschedule'],
+    ...appointment, status, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: proposal,
+    // cancel is offered by the API but is not part of this screen.
+    allowed_actions: ['cancel', ...(status === 'CONFIRMED' ? ['check_in', 'no_show'] : status === 'CHECKED_IN' ? ['no_show'] : []),
+      ...(status === 'NO_SHOW' ? [] : [proposal ? 'withdraw_reschedule' : 'propose_reschedule'])],
+  });
+  await page.route(/\/api\/v1\/appointments\/[^/]+\/(check-in|no-show)$/, (r) => {
+    status = r.request().url().endsWith('/check-in') ? 'CHECKED_IN' : 'NO_SHOW';
+    // The API closes an open reschedule proposal when the desk checks in or marks a no-show.
+    proposal = null;
+    return r.fulfill(ok(detail()));
   });
   await page.route(/\/api\/v1\/appointments(\?.*)?$/, (r) => r.fulfill(ok([appointment], { next_cursor: null })));
   await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(ok(detail())));

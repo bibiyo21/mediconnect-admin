@@ -9,12 +9,19 @@ import { addDays, APPOINTMENT_STATUS, manilaToday, patientName, type Appointment
 import { formatMoney, outcomeUnknown } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
 
-type Action = { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string };
+type Action = { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'no_show' };
 /** An action that was sent and got no usable answer. A retry must repeat it exactly. */
 type Pending = Action & { key: string };
 type Outcome = { tone: 'success' | 'warning' | 'error'; text: string };
 
-/** One appointment, and proposing or withdrawing a new time for it (D-22b). Nothing moves without the patient. */
+const COPY: Record<Action['kind'], { noun: string; title: string; confirm: string; done: string }> = {
+  propose: { noun: 'proposal', title: 'Propose this time?', confirm: 'Send proposal', done: 'Proposal sent. The appointment has not moved; it moves only if the patient or guardian accepts.' },
+  withdraw: { noun: 'withdrawal', title: 'Withdraw this proposal?', confirm: 'Withdraw proposal', done: 'Proposal withdrawn. The appointment stays at its current time.' },
+  check_in: { noun: 'check-in', title: 'Check in this patient?', confirm: 'Check in', done: 'Patient checked in.' },
+  no_show: { noun: 'no-show', title: 'Mark as no-show?', confirm: 'Mark as no-show', done: 'Marked as no-show.' },
+};
+
+/** One appointment: front desk check-in and no-show, and proposing or withdrawing a new time (D-22b; nothing moves without the patient). */
 export default function Appointment() {
   const { id } = useParams<{ id: string }>();
   const [open, setOpen] = useState<Action | null>(null);
@@ -38,6 +45,14 @@ export default function Appointment() {
       }
       if (p.kind === 'withdraw' && proposal?.id !== p.proposalId) {
         setOutcome({ tone: 'success', text: 'Checked: that proposal is no longer open (it was withdrawn, answered or expired).' });
+        return null;
+      }
+      if (p.kind === 'check_in' && a.status === 'CHECKED_IN') {
+        setOutcome({ tone: 'success', text: 'Checked: this patient is now checked in.' });
+        return null;
+      }
+      if (p.kind === 'no_show' && a.status === 'NO_SHOW') {
+        setOutcome({ tone: 'success', text: 'Checked: this appointment is now marked as no-show.' });
         return null;
       }
       return p;
@@ -82,12 +97,15 @@ export default function Appointment() {
     try {
       await prepareWrites();
       sent = true;
+      const path = { params: { path: { id }, header } };
       unwrap(attempt.kind === 'propose'
-        ? await api.POST('/appointments/{id}/reschedule-proposals', { params: { path: { id }, header }, body: { slot_id: attempt.slotId } })
-        : await api.POST('/appointments/{id}/reschedule-proposals/{proposalId}/withdraw', { params: { path: { id, proposalId: attempt.proposalId }, header } }));
-      finish({ tone: 'success', text: attempt.kind === 'propose'
-        ? 'Proposal sent. The appointment has not moved; it moves only if the patient or guardian accepts.'
-        : 'Proposal withdrawn. The appointment stays at its current time.' });
+        ? await api.POST('/appointments/{id}/reschedule-proposals', { ...path, body: { slot_id: attempt.slotId } })
+        : attempt.kind === 'withdraw'
+          ? await api.POST('/appointments/{id}/reschedule-proposals/{proposalId}/withdraw', { params: { path: { id, proposalId: attempt.proposalId }, header } })
+          : attempt.kind === 'check_in'
+            ? await api.POST('/appointments/{id}/check-in', path)
+            : await api.POST('/appointments/{id}/no-show', path));
+      finish({ tone: 'success', text: COPY[attempt.kind].done });
     } catch (e) {
       const code = e instanceof ApiError ? e.code : null;
       const status = e instanceof ApiError ? e.status : null;
@@ -158,11 +176,18 @@ export default function Appointment() {
             </Card>
           ) : null}
 
+          {!pending && (can('check_in') || can('no_show')) ? (
+            <div className="row-actions">
+              {can('check_in') ? <Button disabled={loading} onClick={() => start({ kind: 'check_in' })}>Check in</Button> : null}
+              {can('no_show') ? <Button variant="danger" disabled={loading} onClick={() => start({ kind: 'no_show' })}>Mark as no-show</Button> : null}
+            </div>
+          ) : null}
+
           {pending ? (
             <>
-              <Notice tone="warning">No answer to your {pending.kind === 'propose' ? 'proposal' : 'withdrawal'} yet. It may or may not have gone through.</Notice>
+              <Notice tone="warning">No answer to your {COPY[pending.kind].noun} yet. It may or may not have gone through.</Notice>
               <div className="row-actions">
-                <Button variant="secondary" onClick={() => start(pending)}>Try {pending.kind === 'propose' ? 'proposal' : 'withdrawal'} again</Button>
+                <Button variant="secondary" onClick={() => start(pending)}>Try {COPY[pending.kind].noun} again</Button>
               </div>
             </>
           ) : proposal && can('withdraw_reschedule') ? (
@@ -180,17 +205,20 @@ export default function Appointment() {
       <dialog ref={dialog} className="dialog" aria-labelledby="confirm-title" onCancel={(e) => { e.preventDefault(); if (!busy) setOpen(null); }}>
         {open && a ? (
           <form onSubmit={submit} className="stack">
-            <h2 id="confirm-title">{open.kind === 'propose' ? 'Propose this time?' : 'Withdraw this proposal?'}</h2>
+            <h2 id="confirm-title">{COPY[open.kind].title}</h2>
             <p>
-              {open.kind === 'propose'
-                ? <>From {when(a.starts_at)} to <strong>{when(open.startsAt)}</strong>. Nothing moves unless the patient or guardian accepts. The new time is held for up to 24 hours, less if it is soon.</>
-                : <>The proposed time <strong>{when(open.startsAt)}</strong> is released. The appointment stays at {when(a.starts_at)}.</>}
+              {open.kind === 'propose' ? <>From {when(a.starts_at)} to <strong>{when(open.startsAt)}</strong>. Nothing moves unless the patient or guardian accepts. The new time is held for up to 24 hours, less if it is soon.</> : null}
+              {open.kind === 'withdraw' ? <>The proposed time <strong>{when(open.startsAt)}</strong> is released. The appointment stays at {when(a.starts_at)}.</> : null}
+              {open.kind === 'check_in' ? <>{patientName(a)} has arrived for <strong>{when(a.starts_at)}</strong>. This cannot be undone here.</> : null}
+              {open.kind === 'no_show' && a.status === 'CHECKED_IN' ? <>{patientName(a)} was checked in for <strong>{when(a.starts_at)}</strong> but left before being seen. The time is released, and any refund follows the no-show rules of the booking. This cannot be undone here.</> : null}
+              {open.kind === 'no_show' && a.status !== 'CHECKED_IN' ? <>{patientName(a)} did not attend <strong>{when(a.starts_at)}</strong>. The time is released, and any refund follows the no-show rules of the booking. This cannot be undone here.</> : null}
+              {(open.kind === 'check_in' || open.kind === 'no_show') && proposal ? <> The open reschedule proposal for <strong>{when(proposal.starts_at)}</strong> is closed too.</> : null}
             </p>
             {pending ? <Notice tone="warning">We do not know if your request went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}
             {error ? <Notice tone="error">{error instanceof ApiError && error.code === 'CONCURRENT_MODIFICATION' ? 'Another change is in progress. Please try again.' : userMessage(error)}</Notice> : null}
             <div className="dialog__actions">
               <Button type="button" variant="secondary" disabled={busy} onClick={() => { setOpen(null); if (pending) reload(); }}>{pending ? 'Close and check' : 'Cancel'}</Button>
-              <Button type="submit" loading={busy}>{pending ? 'Try again' : open.kind === 'propose' ? 'Send proposal' : 'Withdraw proposal'}</Button>
+              <Button type="submit" variant={open.kind === 'no_show' ? 'danger' : undefined} loading={busy}>{pending ? 'Try again' : COPY[open.kind].confirm}</Button>
             </div>
           </form>
         ) : null}

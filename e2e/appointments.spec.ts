@@ -79,11 +79,11 @@ test('list: paging, empty and error states', async ({ page }) => {
   await expect(page.getByText('First Page')).toBeVisible();
 });
 
-test('propose then withdraw; only same-mode times and only proposal actions', async ({ page }) => {
+test('propose then withdraw; only same-mode times, no cancel action', async ({ page }) => {
   await openDetail(page);
   const sent = writes(page);
   await expect(page.getByRole('radio')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: /cancel appointment|check in|no.show/i })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /cancel appointment/i })).toHaveCount(0);
   const dialog = await review(page);
   await expect(dialog).toContainText('Nothing moves unless the patient or guardian accepts');
   expect(await axeViolations(page)).toEqual([]);
@@ -278,5 +278,116 @@ for (const c of [
     expect(new Set(sent.map((r) => r.headers()['idempotency-key'])).size).toBe(1);
     expect(new Set(sent.map((r) => r.postData())).size).toBe(1);
     await expect(page.getByText('changed nothing')).toHaveCount(0);
+  });
+}
+
+const DESK_URL = /\/appointments\/[^/]+\/(check-in|no-show)$/;
+const DETAIL_URL = /\/api\/v1\/appointments\/[^/]+$/;
+const detailWith = (status: string, allowed_actions: string[]) => json(200, { success: true, data: { ...appointment, status, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: null, allowed_actions }, meta: {}, message: null });
+
+test('check in, then no-show after confirming', async ({ page }) => {
+  await openDetail(page);
+  const sent = writes(page);
+  await page.getByRole('button', { name: 'Check in' }).click();
+  await page.getByRole('dialog', { name: 'Check in this patient?' }).getByRole('button', { name: 'Check in' }).click();
+  await expect(page.getByText('Patient checked in.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check in' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Mark as no-show' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Mark as no-show?' });
+  await expect(dialog).toContainText('Testa Patient was checked in');
+  await expect(dialog).toContainText('left before being seen');
+  await expect(dialog).not.toContainText('did not attend');
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(sent).toHaveLength(1);
+
+  await page.getByRole('button', { name: 'Mark as no-show' }).click();
+  await dialog.getByRole('button', { name: 'Mark as no-show' }).click();
+  await expect(page.getByText('Marked as no-show.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mark as no-show' })).toHaveCount(0);
+  expect(sent.map((r) => r.url().split('/').pop())).toEqual(['check-in', 'no-show']);
+  expect(sent[0].headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+  expect(sent[1].headers()['idempotency-key']).not.toBe(sent[0].headers()['idempotency-key']);
+});
+
+test('no front desk buttons unless the API offers them', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_STAFF'] });
+  await page.route(DETAIL_URL, (r) => r.fulfill(detailWith('CONFIRMED', ['cancel'])));
+  await page.goto(`/appointments/${APPOINTMENT_ID}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Appointment MC-TEST01' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('button', { name: /check in|no-show/i })).toHaveCount(0);
+});
+
+for (const c of [
+  { action: 'Check in', title: 'Check in this patient?', done: 'Patient checked in.', refusal: 'Check-in opens on the day of the appointment.' },
+  { action: 'Mark as no-show', title: 'Mark as no-show?', done: 'Marked as no-show.', refusal: 'A no-show can be recorded 15 minutes after the start time.' },
+]) {
+  const send = async (page: Page) => {
+    await page.getByRole('button', { name: c.action }).click();
+    const dialog = page.getByRole('dialog', { name: c.title });
+    await dialog.getByRole('button', { name: c.action }).click();
+    return dialog;
+  };
+
+  test(`${c.action}: a refusal is explained and the next try is a new request`, async ({ page }) => {
+    await openDetail(page);
+    const sent = writes(page);
+    let calls = 0;
+    await page.route(DESK_URL, (r) => (++calls === 1 ? r.fulfill(error(409, 'INVALID_STATE_TRANSITION', c.refusal)) : r.fallback()));
+    await send(page);
+    await expect(page.getByText(`Your request changed nothing: ${c.refusal}`)).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await send(page);
+    await expect(page.getByText(c.done)).toBeVisible();
+    expect(sent[1].headers()['idempotency-key']).not.toBe(sent[0].headers()['idempotency-key']);
+  });
+
+  test(`${c.action}: a busy answer keeps the dialog and uses a new key`, async ({ page }) => {
+    await openDetail(page);
+    const sent = writes(page);
+    let calls = 0;
+    await page.route(DESK_URL, (r) => (++calls === 1 ? r.fulfill(error(409, 'CONCURRENT_MODIFICATION')) : r.fallback()));
+    const dialog = await send(page);
+    await expect(dialog).toContainText('Another change is in progress');
+    await dialog.getByRole('button', { name: c.action }).click();
+    await expect(page.getByText(c.done)).toBeVisible();
+    expect(sent[1].headers()['idempotency-key']).not.toBe(sent[0].headers()['idempotency-key']);
+  });
+
+  test(`${c.action}: unknown outcome keeps the key and hides other actions`, async ({ page }) => {
+    await openDetail(page);
+    const sent = writes(page);
+    let calls = 0;
+    await page.route(DESK_URL, (r) => (++calls === 1 ? r.abort('connectionreset') : r.fallback()));
+    let dialog = await send(page);
+    await expect(dialog).toContainText('We do not know');
+    await dialog.getByRole('button', { name: 'Close and check' }).click();
+    await expect(page.getByRole('button', { name: /^(Check in|Mark as no-show|Review proposal)$/ })).toHaveCount(0);
+    await page.getByRole('button', { name: /^Try (check-in|no-show) again$/ }).click();
+    dialog = page.getByRole('dialog', { name: c.title });
+    await dialog.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByText(c.done)).toBeVisible();
+    expect(sent).toHaveLength(2);
+    expect(sent[1].headers()['idempotency-key']).toBe(sent[0].headers()['idempotency-key']);
+  });
+}
+
+for (const c of [
+  { action: 'Check in', status: 'CHECKED_IN', text: 'Checked: this patient is now checked in.' },
+  { action: 'Mark as no-show', status: 'NO_SHOW', text: 'Checked: this appointment is now marked as no-show.' },
+]) {
+  test(`${c.action}: an unanswered request is settled once a read shows it`, async ({ page }) => {
+    await openDetail(page);
+    await page.route(DESK_URL, (r) => r.abort('connectionreset'));
+    await page.getByRole('button', { name: c.action }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: c.action }).click();
+    await expect(dialog).toContainText('We do not know');
+    await page.route(DETAIL_URL, (r) => r.fulfill(detailWith(c.status, [])));
+    await dialog.getByRole('button', { name: 'Close and check' }).click();
+    await expect(page.getByText(c.text)).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Try .* again$/ })).toHaveCount(0);
   });
 }
