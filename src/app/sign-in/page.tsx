@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
+import { SessionUnavailable } from '@/components/SessionUnavailable';
 import { Button, Notice, TextField } from '@/components/ui';
 import { api, fieldError, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -10,7 +11,7 @@ type LoginData = { mfa_required: true; mfa_challenge_id: string } | { mfa: { set
 
 export default function SignIn() {
   const router = useRouter();
-  const { status, checkFailed, refresh, setMfaChallengeId } = useSession();
+  const { status, checking, refresh, setMfaChallengeId } = useSession();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<unknown>(null);
@@ -52,9 +53,9 @@ export default function SignIn() {
         <TextField label="Email or mobile number" autoComplete="username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} error={fieldError(error, 'identifier')} required />
         <TextField label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} error={fieldError(error, 'password')} required />
         {status === 'loading' ? <p className="muted" role="status">Checking your sign-in…</p> : null}
-        {checkFailed && !busy && !error ? <Notice tone="warning">We could not check your sign-in. You can sign in below, or reload the page.</Notice> : null}
+        {status === 'unavailable' && !busy ? <SessionUnavailable /> : null}
         {/* Waits for the session check (see SessionProvider). */}
-        <Button type="submit" loading={busy || status === 'loading'}>Sign in</Button>
+        <Button type="submit" loading={busy || checking}>Sign in</Button>
       </form>
     </main>
   );

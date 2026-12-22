@@ -283,11 +283,13 @@ test('sign-in waits for the first session check, so its late answer cannot repla
 test('a sign-in check that hangs is aborted: Sign in is enabled and the page says why (gate m-4)', async ({ page }) => {
   await mockApi(page, { session: 'signedOut' });
   await page.route(/\/api\/v1\/auth\/me$/, () => {}); // never answered
+  const aborted = page.waitForEvent('requestfailed', { predicate: (r) => r.url().endsWith('/auth/me'), timeout: 90_000 });
   await page.goto('/sign-in');
   await expect(page.getByText('Checking your sign-in…')).toBeVisible({ timeout: 60_000 });
   const button = page.getByRole('button', { name: 'Sign in' });
   await expect(button).toBeDisabled();
   await expect(button).toBeEnabled({ timeout: 20_000 });
+  await aborted; // aborted, not just ignored: a late answer could still replace the session
   await expect(page.getByText('We could not check your sign-in.', { exact: false })).toBeVisible();
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);

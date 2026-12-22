@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 import { CONSOLE_ROLES, hasRole, useSession } from '@/lib/session';
+import { SessionUnavailable } from './SessionUnavailable';
 import { StepUpProvider } from './StepUp';
 import { Button, StateMessage } from './ui';
 import { useLeave } from './useLeave';
@@ -39,6 +40,17 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
     if (status === 'mfaSetupRequired') router.replace('/mfa/setup');
   }, [status, router]);
 
+  if (status === 'unavailable') {
+    // In place, without a redirect: the address stays, and signing in is a choice.
+    return (
+      <main id="content" className="centered stack">
+        <h1>MediConnect Console</h1>
+        <SessionUnavailable />
+        <Link href="/sign-in">Sign in instead</Link>
+      </main>
+    );
+  }
+
   if (status !== 'signedIn' || !account) {
     return <main id="content" className="centered"><StateMessage state="loading" message="Checking your sign-in" /></main>;
   }
@@ -56,7 +68,8 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
 
   const items = NAV.filter((n) => hasRole(account, ...n.roles));
   return (
-    <StepUpProvider>
+    // Keyed by account: another account taking over the session never inherits this one's loaded data.
+    <StepUpProvider key={account.id}>
       <div className="console">
         <header className="console__header">
           <span className="console__brand">

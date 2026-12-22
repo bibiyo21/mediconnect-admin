@@ -36,7 +36,7 @@ for (const caller of callers) {
         await page.route(failure.url, failure.handler);
         await signOut(page);
 
-        const alert = page.getByRole('alert').filter({ hasText: 'You are still signed in.' });
+        const alert = page.getByRole('alert').filter({ hasText: /You are still signed in\.|We could not confirm that you are signed out\./ });
         await expect(alert).toBeVisible();
         const retry = alert.getByRole('button', { name: 'Try signing out again' });
         await expect(retry).toBeFocused();

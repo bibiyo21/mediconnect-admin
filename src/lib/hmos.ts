@@ -88,7 +88,7 @@ export function mergeSummary(counts: Record<string, number>): string {
     'The organizations were merged.',
     skipped ? `Not moved, because the destination already has one for the same card, or the same place and start date: ${skipped}.` : '',
     nameLeftOut > 0 ? 'The old name was not kept, because another organization uses it. Check that organization.' : '',
-    replaced ? `Ended at the destination and replaced by the verified one: ${replaced}.` : '',
+    replaced ? `Ended at the destination and replaced by the other organization's record: ${replaced}.` : '',
     longer > 0 ? `Waiting requests that asked for a longer period than the verified one that replaced them: ${longer}. Ask for them to be submitted again if still wanted.` : '',
     ended ? `Ended, because the destination already has a request or approval for the same place and start date: ${ended}.` : '',
     approval ? `Now also needs an approval (LOA), because the matching record did: ${approval}.` : '',

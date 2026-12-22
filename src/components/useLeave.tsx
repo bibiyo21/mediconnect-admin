@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { userMessage } from '@/lib/api';
+import { ApiError, userMessage } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { Button, Notice } from './ui';
 
@@ -17,7 +17,8 @@ export function useLeave() {
     try {
       await signOut();
     } catch (e) {
-      setError(`You are still signed in. ${userMessage(e)}`);
+      // Without an answer (network, time limit) the logout may or may not have reached the server.
+      setError(`${e instanceof ApiError ? 'You are still signed in.' : 'We could not confirm that you are signed out.'} ${userMessage(e)}`);
     } finally {
       setLeaving(false);
     }

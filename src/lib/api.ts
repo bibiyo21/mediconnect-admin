@@ -15,25 +15,25 @@ export function prepareWrites(): Promise<void> {
 
 export { ApiError, newIdempotencyKey, unwrap };
 
+const LOGOUT_TIMEOUT_MS = 10_000;
+
 async function logout(): Promise<void> {
-  await prepareWrites();
-  unwrap(await api.POST('/auth/logout'));
+  // A 401 here (a proxy, say) is not an answer about the session: it throws, because no logout was sent.
+  await ensureCsrfCookie(API_URL, (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS) }));
+  const result = await api.POST('/auth/logout', { signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS) });
+  if (result.response.status !== 401) unwrap(result);
 }
 
 /**
- * Ends the server session. Resolves only when the server says it is over (success, or 401: there was none).
- * The session cookie is HttpOnly, so on any other outcome the person is still signed in and this throws.
- * 419 (stale CSRF token) is retried once with a fresh token.
+ * Ends the server session. Resolves only when the server says it is over (success, or 401 to the logout: there
+ * was none). The session cookie is HttpOnly, so on any other outcome, a time limit included, the person may
+ * still be signed in and this throws. 419 (stale CSRF token) is retried once with a fresh token.
  */
 export async function endSession(): Promise<void> {
-  try {
-    await logout().catch((error) => {
-      if (error instanceof ApiError && error.status === 419) return logout();
-      throw error;
-    });
-  } catch (error) {
-    if (!(error instanceof ApiError && error.status === 401)) throw error;
-  }
+  await logout().catch((error) => {
+    if (error instanceof ApiError && error.status === 419) return logout();
+    throw error;
+  });
 }
 export type Account = components['schemas']['AccountResource'];
 export type AdminUser = components['schemas']['AdminUserResource'];

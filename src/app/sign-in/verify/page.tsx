@@ -16,7 +16,8 @@ export default function VerifySignIn() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (!mfaChallengeId) {
+  // `busy` stays true after a correct code, so the form holds until the console opens.
+  if (!mfaChallengeId && !busy) {
     return (
       <main id="content" className="auth">
         <div className="auth__card stack">
@@ -34,13 +35,12 @@ export default function VerifySignIn() {
     setError(null);
     try {
       await prepareWrites();
-      unwrap(await api.POST('/auth/mfa/verify', { body: { mfa_challenge_id: mfaChallengeId, ...(useRecovery ? { recovery_code: value.trim() } : { code: value.trim() }) } }));
+      unwrap(await api.POST('/auth/mfa/verify', { body: { mfa_challenge_id: mfaChallengeId as string, ...(useRecovery ? { recovery_code: value.trim() } : { code: value.trim() }) } }));
       setMfaChallengeId(null);
       await refresh();
       router.replace('/');
     } catch (e) {
       setError(userMessage(e));
-    } finally {
       setBusy(false);
     }
   };

@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
+import { SessionUnavailable } from '@/components/SessionUnavailable';
 import { Button, Notice, StateMessage, TextField } from '@/components/ui';
 import { api, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import { useLeave } from '@/components/useLeave';
@@ -74,8 +75,9 @@ export default function MfaSetup() {
       <form className="auth__card stack" onSubmit={confirm}>
         <h1>Set up two-step verification</h1>
         <p className="muted">Console accounts need an authenticator app (for example Google Authenticator or Microsoft Authenticator).</p>
+        {status === 'unavailable' ? <SessionUnavailable /> : null}
         {error ? <Notice tone="error">{error}</Notice> : null}
-        {!setup && !error ? <StateMessage state="loading" message="Preparing your setup key" /> : null}
+        {!setup && !error && status !== 'unavailable' ? <StateMessage state="loading" message="Preparing your setup key" /> : null}
         {setup ? (
           <>
             <ol className="steps">

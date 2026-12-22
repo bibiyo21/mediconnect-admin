@@ -3,14 +3,15 @@
 /**
  * Who is signed in to the console. The source of truth is the server session:
  * GET /auth/me answers 200 (signed in), 401 MFA_REQUIRED (signed in, MFA still
- * to set up) or 401 (signed out).
+ * to set up) or 401 (signed out). Anything else says nothing about the session:
+ * `unavailable`, never "signed out".
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, endSession, unwrap, type Account } from './api';
 
 const CHECK_TIMEOUT_MS = 10_000;
 
-type Status = 'loading' | 'signedOut' | 'mfaSetupRequired' | 'signedIn';
+type Status = 'loading' | 'unavailable' | 'signedOut' | 'mfaSetupRequired' | 'signedIn';
 
 interface SessionValue {
   status: Status;
@@ -18,8 +19,8 @@ interface SessionValue {
   /** The pending second-factor challenge after a password sign-in (memory only). */
   mfaChallengeId: string | null;
   setMfaChallengeId: (id: string | null) => void;
-  /** The last check got no usable answer (network, server error or time limit), so "signed out" is an assumption. */
-  checkFailed: boolean;
+  /** A check is on its way: sign-in waits for it (see `refresh`). */
+  checking: boolean;
   refresh: () => Promise<void>;
   /** Throws when the server could not end the session; the person is then still signed in. */
   signOut: () => Promise<void>;
@@ -38,29 +39,57 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [mfaChallengeId, setMfaChallengeId] = useState<string | null>(null);
 
-  const [checkFailed, setCheckFailed] = useState(false);
+  const [checking, setChecking] = useState(true);
+  // Each check and sign-out takes a new number: an older answer is dropped, and its request is aborted.
+  const latest = useRef(0);
+  const inFlight = useRef<AbortController | null>(null);
 
   // Sign-in waits for this check: an answer that arrives after the CSRF cookie was fetched would replace the
   // session the token belongs to (419). A check that hangs is therefore aborted, not just ignored, so its
   // late answer can no longer set cookies. Any new request sent before the cookies exist must be waited for too.
   const refresh = useCallback(async () => {
+    const turn = ++latest.current;
+    inFlight.current?.abort();
+    const controller = (inFlight.current = new AbortController());
+    setChecking(true);
     try {
-      setAccount(unwrap(await api.GET('/auth/me', { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) })));
+      const me = unwrap(await api.GET('/auth/me', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(CHECK_TIMEOUT_MS)]) }));
+      if (turn !== latest.current) return;
+      setAccount(me);
       setStatus('signedIn');
-      setCheckFailed(false);
     } catch (error) {
-      const answer = error instanceof ApiError && error.status < 500 ? error : null;
-      setAccount(null);
-      setStatus(answer?.code === 'MFA_REQUIRED' ? 'mfaSetupRequired' : 'signedOut');
-      setCheckFailed(!answer);
+      if (turn !== latest.current) return;
+      const answer = error instanceof ApiError && error.status === 401 ? error : null;
+      if (answer) {
+        setAccount(null);
+        setStatus(answer.code === 'MFA_REQUIRED' ? 'mfaSetupRequired' : 'signedOut');
+      } else {
+        // A passing failure changes nothing for a session already known: the page and its form stay.
+        setStatus((prev) => (prev === 'loading' ? 'unavailable' : prev));
+      }
     }
+    setChecking(false);
   }, []);
 
   const signOut = useCallback(async () => {
     await endSession();
+    latest.current += 1;
+    inFlight.current?.abort();
+    setChecking(false);
     setAccount(null);
     setStatus('signedOut');
   }, []);
+
+  // Coming back to a signed-in tab checks again: the session may have ended, or another account may have
+  // signed in. Not when signed out: a check then could replace the session a sign-in is about to use.
+  useEffect(() => {
+    if (status !== 'signedIn') return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [status, refresh]);
 
   // One check per page load, even when React runs the effect twice (development).
   const checked = useRef(false);
@@ -71,7 +100,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  const value = useMemo(() => ({ status, account, mfaChallengeId, setMfaChallengeId, checkFailed, refresh, signOut }), [status, account, mfaChallengeId, checkFailed, refresh, signOut]);
+  const value = useMemo(() => ({ status, account, mfaChallengeId, setMfaChallengeId, checking, refresh, signOut }), [status, account, mfaChallengeId, checking, refresh, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

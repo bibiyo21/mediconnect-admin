@@ -69,4 +69,27 @@ describe('endSession', () => {
     await expect(endSession()).rejects.toMatchObject({ status: 419 });
     expect(posts()).toHaveLength(2);
   });
+
+  it('a 401 from the CSRF step is not a sign-out: no logout was sent', async () => {
+    const { endSession, posts } = await setup([200], [401]);
+    await expect(endSession()).rejects.toMatchObject({ status: 401 });
+    expect(posts()).toEqual([]);
+  });
+
+  it.each(['CSRF step', 'logout'])('gives up on a %s that never answers', async (step) => {
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new DOMException('timed out', 'TimeoutError')));
+    vi.stubGlobal('document', { cookie: '' });
+    vi.stubGlobal('fetch', (input: Request | string, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (step === 'logout' && url.includes('csrf-cookie')) return Promise.resolve(new Response(null, { status: 204 }));
+      const signal = init?.signal ?? (typeof input === 'string' ? null : input.signal);
+      return new Promise((_, reject) => {
+        if (signal?.aborted) reject(signal.reason);
+        signal?.addEventListener('abort', () => reject(signal.reason));
+      });
+    });
+    const { endSession } = await import('@/lib/api');
+    await expect(endSession()).rejects.toMatchObject({ name: 'TimeoutError' });
+    vi.restoreAllMocks();
+  }, 2_000);
 });
