@@ -91,3 +91,4 @@ export function formatMoney(row: MoneyRow): string {
 export const BOOKING_NOTE = 'Bookings made in this period, shown in the status each one has now.';
 export const CAPTURED_NOTE = 'Gross: payments taken in this period, before any refunds. This is not net revenue. It includes payments that were returned in full.';
 export const REFUNDS_NOTE = 'Refunds requested in this period, shown by their state now. A refund can fall in a later period than its payment, and rejected or failed refunds are listed too. This is not net revenue.';
+export const CLINIC_PAYMENTS_NOTE = 'Recorded by clinics in this period, voided records left out. MediConnect never held this money, and commission owed on it is not money received.';

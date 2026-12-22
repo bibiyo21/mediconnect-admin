@@ -6,7 +6,7 @@ import { api, ApiError, unwrap, userMessage } from '@/lib/api';
 import { APPOINTMENT_STATUS, type AppointmentStatus } from '@/lib/appointments';
 import { STATUS as REFUND_STATUS } from '@/lib/refunds';
 import {
-  BOOKING_NOTE, CAPTURED_NOTE, MAX_REPORT_DAYS, REFUNDS_NOTE, defaultPeriod, formatDay, formatMoney, validatePeriod,
+  BOOKING_NOTE, CAPTURED_NOTE, CLINIC_PAYMENTS_NOTE, MAX_REPORT_DAYS, REFUNDS_NOTE, defaultPeriod, formatDay, formatMoney, validatePeriod,
   type OperationalReport, type Period, type PeriodErrors,
 } from '@/lib/reports';
 import { useLoad } from '@/lib/useLoad';
@@ -147,6 +147,36 @@ function ReportBody({ report }: { report: OperationalReport }) {
                         <td>{row.currency}</td>
                         <td>{row.count}</td>
                         <td className="nowrap">{formatMoney(row)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card title="Paid at clinics (HMO visits)">
+            <p className="muted">{CLINIC_PAYMENTS_NOTE}{report.scope === 'GLOBAL' ? '' : ' Commission owed can cover fewer payments than the amount collected.'}</p>
+            {money.clinic_payments.length === 0 ? (
+              <StateMessage state="empty" message="No clinic payments were recorded in this period." />
+            ) : (
+              <div className="table-wrap" role="region" aria-label="Clinic payments table" tabIndex={0}>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Currency</th>
+                      <th scope="col">Records</th>
+                      <th scope="col">Collected by clinics</th>
+                      <th scope="col">Commission owed (not received)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {money.clinic_payments.map((row) => (
+                      <tr key={row.currency}>
+                        <td>{row.currency}</td>
+                        <td>{row.count}</td>
+                        <td className="nowrap">{row.collected_formatted}</td>
+                        <td className="nowrap">{row.commission_owed_formatted ?? 'Not shown for your role'}</td>
                       </tr>
                     ))}
                   </tbody>

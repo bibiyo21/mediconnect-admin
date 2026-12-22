@@ -67,6 +67,7 @@ export const operationalReport = {
   },
   money: {
     captured: [{ currency: 'PHP', count: 7, amount: 1_234_500, formatted: '₱12,345.00' }],
+    clinic_payments: [{ currency: 'PHP', count: 2, collected: 117_000, collected_formatted: '₱1,170.00', commission_owed: 11_700, commission_owed_formatted: '₱117.00' }],
     refunds: [
       { status: 'SUCCEEDED', currency: 'PHP', count: 1, amount: 50_000, formatted: '₱500.00' },
       { status: 'REJECTED', currency: 'PHP', count: 1, amount: 80_000, formatted: '₱800.00' },

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ClinicPaymentCard } from '@/components/ClinicPayment';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import { addDays, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, patientName, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
@@ -177,6 +178,8 @@ export default function Appointment() {
               <dt>Fee at booking</dt><dd>{formatMoney(a.fee)}</dd>
             </dl>
           </Card>
+
+          <ClinicPaymentCard appointment={a} onChanged={reload} />
 
           {proposal ? (
             <Card title="Proposed new time">

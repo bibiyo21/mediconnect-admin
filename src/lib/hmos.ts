@@ -78,7 +78,7 @@ export function mergeSummary(counts: Record<string, number>): string {
     .map(([key, n]) => `${n} ${MERGE_ROWS[key.slice(prefix.length)]?.[n === 1 ? 0 : 1] ?? key.slice(prefix.length).replaceAll('_', ' ')}`)
     .join(', ');
   // A third organization holds the name, so it is not the destination that "already has" it.
-  // `replaced_longer_waiting_requests` describes rows already counted as replaced, so it gets its own sentence.
+  // `replaced_longer_waiting_requests` describes rows already counted elsewhere, so it gets its own sentence.
   const { skipped_source_name_alias: nameLeftOut = 0, replaced_longer_waiting_requests: longer = 0, ...rows } = counts;
   const skipped = list('skipped_', rows);
   const replaced = list('replaced_', rows);

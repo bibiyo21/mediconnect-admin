@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
+import { VIEW_ROLES } from '@/lib/clinic-payments';
 import { CONSOLE_ROLES, hasRole, useSession } from '@/lib/session';
 import { SessionUnavailable } from './SessionUnavailable';
 import { StepUpProvider } from './StepUp';
@@ -20,6 +21,7 @@ const NAV = [
   { href: '/hmos', label: 'HMOs', roles: ['SUPER_ADMIN', 'ADMIN'] }, // hmos.verify, review_duplicates, merge
   { href: '/hmo-reviews', label: 'HMO reviews', roles: ['SUPER_ADMIN', 'ADMIN'] },
   { href: '/refunds', label: 'Refunds', roles: ['SUPER_ADMIN', 'FINANCE_OFFICER'] }, // refunds.approve
+  { href: '/clinic-payments', label: 'Clinic payments', roles: VIEW_ROLES }, // payments.view
   { href: '/payouts', label: 'Payouts', roles: ['SUPER_ADMIN', 'ADMIN', 'FINANCE_OFFICER'] }, // payouts.view (global); changes are FINANCE_OFFICER only (owner, 2026-12-09)
   // reports.view (config/rbac.php): platform roles, plus clinic managers for their own clinics. Doctors cannot enter the console.
   { href: '/reports', label: 'Reports', roles: ['SUPER_ADMIN', 'ADMIN', 'MEDICAL_ADMIN', 'FINANCE_OFFICER', 'MODERATOR', 'CLINIC_MANAGER'] },
