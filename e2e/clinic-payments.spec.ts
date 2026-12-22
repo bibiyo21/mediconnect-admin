@@ -90,6 +90,20 @@ test('a discount needs a reason; a manager sees the commission as owed; a lost a
   expect(sent[0].body).toEqual({ amount_collected: 40_000, shortfall_reason: 'CLINIC_DISCOUNT' });
 });
 
+test('after a lost answer, a read that shows the payment clears the warning', async ({ page }) => {
+  const { set } = await openVisit(page);
+  await page.route('**/clinic-payment', (r) => {
+    set({ allowed_actions: [], clinic_payment: { amount_collected: 50_000, currency: 'PHP', recorded_at: '2027-01-11T03:00:00Z' } });
+    return r.abort('connectionreset');
+  });
+  await card(page).getByRole('button', { name: 'Record payment' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Record payment' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close and check' }).click();
+  await expect(card(page)).toContainText('Paid at the clinic: ₱500.00');
+  await expect(card(page)).not.toContainText('No answer');
+  await expect(card(page).getByRole('button')).toHaveCount(0);
+});
+
 test('zero is sent as not collected, and a refusal is shown and re-read', async ({ page }) => {
   await openVisit(page);
   let body: unknown;

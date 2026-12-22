@@ -64,8 +64,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setAccount(null);
         setStatus(answer.code === 'MFA_REQUIRED' ? 'mfaSetupRequired' : 'signedOut');
       } else {
-        // A passing failure changes nothing for a session already known: the page and its form stay.
-        setStatus((prev) => (prev === 'loading' ? 'unavailable' : prev));
+        // A passing failure changes nothing for a session already open: the page and its form stay. "Signed out"
+        // is not kept: the check that follows a sign-in may have failed with the session open.
+        setStatus((prev) => (prev === 'loading' || prev === 'signedOut' ? 'unavailable' : prev));
       }
     }
     setChecking(false);

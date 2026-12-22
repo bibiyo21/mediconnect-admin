@@ -71,6 +71,19 @@ test('the code step never says "Sign-in expired" while the session is opening', 
   await expect(overview(page)).toBeVisible();
 });
 
+test('a check that fails right after the code does not go back to sign-in in silence', async ({ page }) => {
+  await mockApi(page, { session: 'signedOut' });
+  await page.goto('/sign-in');
+  await page.getByLabel('Email or mobile number').fill('admin@example.test');
+  await page.getByLabel('Password').fill('Correct-horse-42');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click({ timeout: 60_000 });
+  await page.getByLabel('6-digit code').fill('123456');
+  await page.route(ME, refuse(500));
+  await page.getByRole('button', { name: 'Verify' }).click();
+  await expect(page.getByText(UNSURE)).toBeVisible();
+  await expect(page).toHaveURL(/:\d+\/$/);
+});
+
 test('coming back to a tab notices a sign-out elsewhere', async ({ page }) => {
   await mockApi(page);
   await page.goto('/');

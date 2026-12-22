@@ -37,6 +37,10 @@ export function ClinicPaymentCard({ appointment, onChanged }: { appointment: App
   }, [outcome]);
 
   const { fee, coverage, clinic_payment: recorded, status } = appointment;
+  // A read that shows the payment settles an unanswered attempt.
+  useEffect(() => {
+    if (recorded && pending) discard();
+  }, [recorded, pending, discard]);
   // The server sends this action, but the published contract's list leaves it out (backend gap, increment-7c4.md).
   const mayRecord = (appointment.allowed_actions as string[]).includes('record_clinic_payment');
   const failedCoverage = coverage?.status === 'REJECTED' || coverage?.status === 'UNAVAILABLE';
