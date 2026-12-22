@@ -1,5 +1,5 @@
 import { ApiError } from '@/lib/api';
-import { acceptanceBody, EMPTY_ACCEPTANCE, changedFields, coverageBody, hmoMessage, isRefusal, orNull, pickerOptions, rowErrors, type CoverageCheck } from '@/lib/hmos';
+import { acceptanceBody, EMPTY_ACCEPTANCE, changedFields, coverageBody, hmoMessage, mergeSummary, isRefusal, orNull, pickerOptions, rowErrors, type CoverageCheck } from '@/lib/hmos';
 import { describe, expect, it } from 'vitest';
 
 const visit = { appointment: { id: 'a1', reference_code: 'MC-1', starts_at: '2027-01-12T02:00:00Z' }, walk_in: null } as unknown as CoverageCheck;
@@ -22,8 +22,22 @@ describe('hmoMessage', () => {
     expect(hmoMessage(new ApiError(403, { message: 'This action is unauthorized.', code: 'FORBIDDEN' }))).toBe('You do not have permission to do this.');
   });
 
+  it.each(['accreditation_exists', 'open_accreditation_limit', 'daily_accreditation_limit'])('has its own words for %s', (reason_code) => {
+    const error = new ApiError(409, { message: 'server words', code: 'INVALID_STATE_TRANSITION', reason_code });
+    expect(hmoMessage(error)).not.toBe('server words');
+    expect(hmoMessage(error)).toMatch(/accreditation/);
+  });
+
   it('shows why a moved visit was refused', () => {
     expect(hmoMessage(new ApiError(409, { message: 'This visit was moved.', code: 'INVALID_STATE_TRANSITION' }))).toBe('This visit was moved.');
+  });
+});
+
+describe('mergeSummary', () => {
+  it('names what was skipped and replaced, and stays quiet about zero and moved rows', () => {
+    expect(mergeSummary({ hmo_plans: 3, skipped_hmo_memberships: 2, skipped_hmo_doctor_acceptance: 0, replaced_hmo_clinic_accreditations: 1 }))
+      .toBe('The organizations were merged. Not moved, because the destination already has the same: 2 patient cards. Ended at the destination and replaced by the verified one: 1 clinic accreditation.');
+    expect(mergeSummary({ hmo_plans: 3 })).toBe('The organizations were merged.');
   });
 });
 

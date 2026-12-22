@@ -78,7 +78,7 @@ function PairCard({ pair: d, reload, onDone }: { pair: Duplicate; reload: (error
       ) : <p>Decision: {RELATIONSHIPS[d.relationship_type as keyof typeof RELATIONSHIPS] ?? d.relationship_type}</p>}
       {merged ? <p className="muted">Already merged. There is nothing left to merge.</p> : null}
       {!canMerge ? null : merge ? (
-        <MergeForm source={merge.from} destination={merge.into} onMerged={() => { setMerge(null); onDone('The organizations were merged.'); }} onCancel={(unknown) => { setMerge(null); if (unknown) reload(); }} />
+        <MergeForm source={merge.from} destination={merge.into} onMerged={(summary) => { setMerge(null); onDone(summary); }} onCancel={(unknown) => { setMerge(null); if (unknown) reload(); }} />
       ) : (
         <div className="row-actions">
           <Button variant="danger" onClick={() => setMerge({ from: d.source, into: d.candidate })}>Merge {d.source.name} into {d.candidate.name}</Button>

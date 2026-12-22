@@ -55,9 +55,39 @@ export const SUBMISSION_STATUS: Record<string, string> = {
 /** The register row now names an organization, and the decision was sent without its version (422). */
 const versionRequired = (error: unknown) => error instanceof ApiError && error.status === 422 && Boolean(error.errors.organization_version);
 
+/** Refusals that need a next step, keyed by the API's `reason_code`. */
+const REFUSALS: Record<string, string> = {
+  accreditation_exists: 'This accreditation is already on record or waiting for review. Check the list for this location instead of submitting it again.',
+  open_accreditation_limit: 'This location has the most HMO accreditations that can wait for review. Add another after some have been decided.',
+  daily_accreditation_limit: 'This location reached the daily limit for adding HMO accreditations. Try again tomorrow.',
+};
+
+const MERGE_ROWS: Record<string, [string, string]> = {
+  hmo_clinic_accreditations: ['clinic accreditation', 'clinic accreditations'],
+  hmo_doctor_acceptance: ['doctor acceptance', 'doctor acceptances'],
+  hmo_memberships: ['patient card', 'patient cards'],
+  source_name_alias: ['other name for the old organization', 'other names for the old organization'],
+};
+
+/** What a merge did not simply move: the `skipped_*` and `replaced_*` counts. */
+export function mergeSummary(counts: Record<string, number>): string {
+  const list = (prefix: string) => Object.entries(counts)
+    .filter(([key, n]) => key.startsWith(prefix) && n > 0)
+    .map(([key, n]) => `${n} ${MERGE_ROWS[key.slice(prefix.length)]?.[n === 1 ? 0 : 1] ?? key.slice(prefix.length).replaceAll('_', ' ')}`)
+    .join(', ');
+  const skipped = list('skipped_');
+  const replaced = list('replaced_');
+  return [
+    'The organizations were merged.',
+    skipped ? `Not moved, because the destination already has the same: ${skipped}.` : '',
+    replaced ? `Ended at the destination and replaced by the verified one: ${replaced}.` : '',
+  ].filter(Boolean).join(' ');
+}
+
 /** The API's own words for a refusal about a conflict of interest; otherwise the usual safe message. */
 export function hmoMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 403 && error.message.startsWith('Somebody else')) return error.message;
+  if (error instanceof ApiError && error.reasonCode && Object.hasOwn(REFUSALS, error.reasonCode)) return REFUSALS[error.reasonCode];
   // A 409 can carry the current status as a field error; the message is the sentence meant for people.
   if (error instanceof ApiError && error.status === 409) return error.message;
   if (versionRequired(error)) return 'This row was out of date. Check what the directory holds now, then decide again.';

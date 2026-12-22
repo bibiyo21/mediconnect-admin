@@ -128,7 +128,7 @@ test('merge goes to the organization shown, even after another search (step-up, 
     sent.push(r.request());
     if (sent.length === 1) return r.fulfill(json(401, { success: false, message: 'Confirm it is you.', errors: {}, code: 'STEP_UP_REQUIRED', request_id: null }));
     if (sent.length === 2) return r.fulfill(json(409, { success: false, message: 'Still being processed.', errors: {}, code: 'IDEMPOTENCY_IN_PROGRESS', request_id: null }));
-    return r.fulfill(ok(hmo));
+    return r.fulfill(ok({ merge_id: 'm1', source_hmo_id: HMO, destination_hmo_id: OTHER, moved_counts: { hmo_plans: 1, skipped_hmo_memberships: 2, replaced_hmo_doctor_acceptance: 1 } }));
   });
   await page.goto(`/hmos/${HMO}`);
   await page.getByRole('button', { name: 'Merge into another organization' }).click({ timeout: 60_000 });
@@ -149,11 +149,29 @@ test('merge goes to the organization shown, even after another search (step-up, 
   await dialog.getByRole('textbox').fill('123456');
   await dialog.getByRole('button', { name: 'Verify' }).click();
   await form.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByText('The organizations were merged.')).toBeVisible();
+  await expect(page.getByText('The organizations were merged.', { exact: false })).toBeVisible();
+  await expect(page.getByText('2 patient cards', { exact: false })).toBeVisible();
+  await expect(page.getByText('1 doctor acceptance', { exact: false })).toBeVisible();
+  await clean(page);
 
   expect(sent).toHaveLength(3);
   for (const request of sent) expect(request.postDataJSON()).toEqual({ destination_hmo_id: OTHER, reason: 'Same company, listed twice' });
   expect(new Set(sent.map((r) => r.headers()['idempotency-key'])).size).toBe(1);
+});
+
+test('an accreditation that is already on record is explained', async ({ page }) => {
+  await mockHmo(page, ['CLINIC_MANAGER']);
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/locations\/[^/]+\/hmo-accreditations$/, (r) => r.request().method() === 'POST'
+    ? r.fulfill(json(409, { success: false, message: 'server words', errors: {}, code: 'INVALID_STATE_TRANSITION', reason_code: 'accreditation_exists', request_id: null }))
+    : r.fulfill(ok([accreditation])));
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/management$/, (r) => r.fulfill(ok({ id: CLINIC, name: 'Example Clinic', locations: [{ id: LOCATION, name: 'Main branch' }] })));
+  await page.goto(`/clinics/${CLINIC}/accreditations`);
+  const form = page.getByRole('form', { name: 'Submit an accreditation' });
+  await form.getByLabel('HMO', { exact: true }).selectOption(HMO, { timeout: 60_000 });
+  await form.getByLabel('Valid from').fill('2027-01-01');
+  await form.getByRole('button', { name: 'Submit for verification' }).click();
+  await expect(form).toContainText('already on record or waiting for review');
+  await clean(page);
 });
 
 test('a coverage answer still in progress is not reported as refused', async ({ page }) => {

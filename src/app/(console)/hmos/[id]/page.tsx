@@ -38,7 +38,7 @@ export default function HmoPage() {
           <Plans hmoId={hmo.id} />
           <Card title="Merge">
             {merging ? (
-              <MergeForm source={{ id: hmo.id, name: hmo.canonical_name }} destination={null} onMerged={() => { setMerging(false); done('The organizations were merged.'); }} onCancel={(unknown) => { setMerging(false); if (unknown) reload(); }} />
+              <MergeForm source={{ id: hmo.id, name: hmo.canonical_name }} destination={null} onMerged={(summary) => { setMerging(false); done(summary); }} onCancel={(unknown) => { setMerging(false); if (unknown) reload(); }} />
             ) : (
               <div><Button variant="danger" onClick={() => setMerging(true)}>Merge into another organization</Button></div>
             )}

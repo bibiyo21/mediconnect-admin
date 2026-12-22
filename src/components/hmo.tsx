@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Button, Notice, SelectField, TextField } from '@/components/ui';
 import { api, fieldError, unwrap } from '@/lib/api';
-import { hmoMessage, isRefusal, ORGANIZATION_TYPES, orNull, pickerOptions, REGULATORY, type OrganizationForm, type Ref, type Tone } from '@/lib/hmos';
+import { hmoMessage, mergeSummary, isRefusal, ORGANIZATION_TYPES, orNull, pickerOptions, REGULATORY, type OrganizationForm, type Ref, type Tone } from '@/lib/hmos';
 import { useDebounced } from '@/lib/useDebounced';
 import { useLoad } from '@/lib/useLoad';
 import { useGuardedWrite } from '@/lib/useGuardedWrite';
@@ -147,7 +147,7 @@ export function OrganizationInputs({ value, onChange, error }: { value: Organiza
 }
 
 /** Merge one organization into another: reason, step-up and an Idempotency-Key. */
-export function MergeForm({ source, destination, onMerged, onCancel }: { source: Ref; destination: Ref | null; onMerged: () => void; onCancel: (unknown: boolean) => void }) {
+export function MergeForm({ source, destination, onMerged, onCancel }: { source: Ref; destination: Ref | null; onMerged: (summary: string) => void; onCancel: (unknown: boolean) => void }) {
   const write = useHmoWrite();
   const [reason, setReason] = useState('');
   const [picked, setPicked] = useState<Ref | null>(null);
@@ -158,7 +158,7 @@ export function MergeForm({ source, destination, onMerged, onCancel }: { source:
     if (!into || reason.trim().length < 10) return setMissing(true);
     setMissing(false);
     void write.send(`merge:${source.id}`, { destination_hmo_id: into.id, reason: reason.trim() }, async (key, body) =>
-      unwrap(await api.POST('/admin/hmos/{id}/merge', { params: { path: { id: source.id }, header: { 'Idempotency-Key': key } }, body })), { onDone: onMerged });
+      unwrap(await api.POST('/admin/hmos/{id}/merge', { params: { path: { id: source.id }, header: { 'Idempotency-Key': key } }, body })), { onDone: (merged) => onMerged(mergeSummary((merged as { moved_counts: Record<string, number> }).moved_counts)) });
   };
 
   return (
