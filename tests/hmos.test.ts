@@ -49,6 +49,12 @@ describe('mergeSummary', () => {
       .toBe('The organizations were merged. Now also needs an approval (LOA), because the matching record did: 1 doctor acceptance.');
   });
 
+  it('says a waiting request that replaced a lapsed row still needs review (review-7c2 m-3)', () => {
+    expect(mergeSummary({ lapsed_replaced_by_waiting_request: 1 }))
+      .toBe('The organizations were merged. Lapsed approvals at the destination replaced by a waiting request: 1. That request still needs review; nothing is verified until then.');
+    expect(mergeSummary({ lapsed_replaced_by_waiting_request: 0 })).toBe('The organizations were merged.');
+  });
+
   it('gives the name left out its own reason: a third organization uses it', () => {
     expect(mergeSummary({ skipped_source_name_alias: 1 }))
       .toBe('The organizations were merged. The old name was not kept, because another organization uses it. Check that organization.');

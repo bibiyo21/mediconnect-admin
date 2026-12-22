@@ -41,8 +41,7 @@ export function ClinicPaymentCard({ appointment, onChanged }: { appointment: App
   useEffect(() => {
     if (recorded && pending) discard();
   }, [recorded, pending, discard]);
-  // The server sends this action, but the published contract's list leaves it out (backend gap, increment-7c4.md).
-  const mayRecord = (appointment.allowed_actions as string[]).includes('record_clinic_payment');
+  const mayRecord = appointment.allowed_actions.includes('record_clinic_payment');
   const failedCoverage = coverage?.status === 'REJECTED' || coverage?.status === 'UNAVAILABLE';
   const askToAgree = failedCoverage && !coverage.self_pay_consented && fee.amount > 0 && OPEN_VISIT.includes(status);
   const noAgreement = failedCoverage && !coverage.self_pay_consented && fee.amount > 0 && status === 'COMPLETED';

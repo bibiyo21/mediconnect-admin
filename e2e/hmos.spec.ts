@@ -130,7 +130,7 @@ test('merge goes to the organization shown, even after another search (step-up, 
     sent.push(r.request());
     if (sent.length === 1) return r.fulfill(json(401, { success: false, message: 'Confirm it is you.', errors: {}, code: 'STEP_UP_REQUIRED', request_id: null }));
     if (sent.length === 2) return r.fulfill(json(409, { success: false, message: 'Still being processed.', errors: {}, code: 'IDEMPOTENCY_IN_PROGRESS', request_id: null }));
-    return r.fulfill(ok({ merge_id: 'm1', source_hmo_id: HMO, destination_hmo_id: OTHER, moved_counts: { hmo_plans: 1, skipped_hmo_memberships: 2, replaced_hmo_doctor_acceptance: 1 } }));
+    return r.fulfill(ok({ merge_id: 'm1', source_hmo_id: HMO, destination_hmo_id: OTHER, moved_counts: { hmo_plans: 1, skipped_hmo_memberships: 2, replaced_hmo_doctor_acceptance: 1, lapsed_replaced_by_waiting_request: 1 } }));
   });
   await page.goto(`/hmos/${HMO}`);
   await page.getByRole('button', { name: 'Merge into another organization' }).click({ timeout: 60_000 });
@@ -154,6 +154,7 @@ test('merge goes to the organization shown, even after another search (step-up, 
   await expect(page.getByText('The organizations were merged.', { exact: false })).toBeVisible();
   await expect(page.getByText('2 patient cards', { exact: false })).toBeVisible();
   await expect(page.getByText('1 doctor acceptance', { exact: false })).toBeVisible();
+  await expect(page.getByText('That request still needs review', { exact: false })).toBeVisible();
   await clean(page);
 
   expect(sent).toHaveLength(3);
