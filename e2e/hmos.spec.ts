@@ -45,6 +45,8 @@ async function mockHmo(page: Page, roles = ['ADMIN']) {
 }
 
 async function clean(page: Page) {
+  // Scrolled to the top: otherwise the sticky header can lie over half of a field, which axe reads as a small target.
+  await page.evaluate(() => window.scrollTo(0, 0));
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
 }

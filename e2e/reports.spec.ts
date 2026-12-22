@@ -142,7 +142,7 @@ test.describe('content', () => {
       data: {
         ...operationalReport,
         bookings: { ...operationalReport.bookings, total: 0, reached_confirmed: 0, by_status: Object.fromEntries(Object.keys(operationalReport.bookings.by_status).map((k) => [k, 0])) },
-        money: { captured: [], refunds: [] },
+        money: { captured: [], refunds: [], clinic_payments: [] },
       },
       meta: '', message: null,
     })));
@@ -150,6 +150,8 @@ test.describe('content', () => {
     await expect(page.getByText('No bookings were made in this period.')).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText('No payments were captured in this period.')).toBeVisible();
     await expect(page.getByText('No refunds were requested in this period.')).toBeVisible();
+    await expect(page.getByText('No clinic payments were recorded in this period.')).toBeVisible();
+    await expect(page.getByText('No clinic payments were recorded in this period.')).toBeVisible();
   });
 
   test('a 403 says the role cannot view reports and offers no retry', async ({ page }) => {
