@@ -121,6 +121,7 @@ function Check({ check: c, timezone, reload, onDone, onRefused }: { check: Cover
         <dt>Card number</dt><dd className="mono">{c.membership_number_masked ?? '—'}</dd>
         <dt>Approval (LOA) needed</dt><dd>{c.loa_required === null ? 'Not known' : c.loa_required ? 'Yes' : 'No'}</dd>
       </dl>
+      {c.blocking_reason ? <Notice tone="warning">Coverage cannot be confirmed for this visit as it stands. {c.blocking_reason.message} Check this before you call the HMO.</Notice> : null}
       {!answerable ? null : open ? (
         <WriteForm write={write} label={`Answer for ${visit}`} submitLabel="Record answer" onSubmit={submit} onCancel={(unknown) => { setOpen(false); if (unknown) reload(); }}>
           <SelectField label="What the HMO said" value={answer} onChange={(e) => setAnswer(e.target.value)}>

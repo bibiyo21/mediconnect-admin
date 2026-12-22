@@ -10,7 +10,7 @@ type LoginData = { mfa_required: true; mfa_challenge_id: string } | { mfa: { set
 
 export default function SignIn() {
   const router = useRouter();
-  const { status, refresh, setMfaChallengeId } = useSession();
+  const { status, checkFailed, refresh, setMfaChallengeId } = useSession();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<unknown>(null);
@@ -51,7 +51,9 @@ export default function SignIn() {
         {error && !fieldError(error, 'identifier') && !fieldError(error, 'password') ? <Notice tone="error">{userMessage(error)}</Notice> : null}
         <TextField label="Email or mobile number" autoComplete="username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} error={fieldError(error, 'identifier')} required />
         <TextField label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} error={fieldError(error, 'password')} required />
-        {/* A session check still in flight would replace the session the CSRF token belongs to (419), so sign-in waits for it. */}
+        {status === 'loading' ? <p className="muted" role="status">Checking your sign-in…</p> : null}
+        {checkFailed && !busy && !error ? <Notice tone="warning">We could not check your sign-in. You can sign in below, or reload the page.</Notice> : null}
+        {/* Waits for the session check (see SessionProvider). */}
         <Button type="submit" loading={busy || status === 'loading'}>Sign in</Button>
       </form>
     </main>

@@ -71,21 +71,27 @@ const MERGE_ROWS: Record<string, [string, string]> = {
   hmo_memberships: ['patient card', 'patient cards'],
 };
 
-/** What a merge did not simply move: the `skipped_*` and `replaced_*` counts. */
+/** What a merge did not simply move: the `skipped_*`, `replaced_*`, `ended_*` and `loa_required_kept_*` counts. */
 export function mergeSummary(counts: Record<string, number>): string {
   const list = (prefix: string, from = counts) => Object.entries(from)
     .filter(([key, n]) => key.startsWith(prefix) && n > 0)
     .map(([key, n]) => `${n} ${MERGE_ROWS[key.slice(prefix.length)]?.[n === 1 ? 0 : 1] ?? key.slice(prefix.length).replaceAll('_', ' ')}`)
     .join(', ');
   // A third organization holds the name, so it is not the destination that "already has" it.
-  const { skipped_source_name_alias: nameLeftOut = 0, ...rows } = counts;
+  // `replaced_longer_waiting_requests` describes rows already counted as replaced, so it gets its own sentence.
+  const { skipped_source_name_alias: nameLeftOut = 0, replaced_longer_waiting_requests: longer = 0, ...rows } = counts;
   const skipped = list('skipped_', rows);
-  const replaced = list('replaced_');
+  const replaced = list('replaced_', rows);
+  const ended = list('ended_', rows);
+  const approval = list('loa_required_kept_', rows);
   return [
     'The organizations were merged.',
     skipped ? `Not moved, because the destination already has one for the same card, or the same place and start date: ${skipped}.` : '',
     nameLeftOut > 0 ? 'The old name was not kept, because another organization uses it. Check that organization.' : '',
     replaced ? `Ended at the destination and replaced by the verified one: ${replaced}.` : '',
+    longer > 0 ? `Waiting requests that asked for a longer period than the verified one that replaced them: ${longer}. Ask for them to be submitted again if still wanted.` : '',
+    ended ? `Ended, because the destination already has a request or approval for the same place and start date: ${ended}.` : '',
+    approval ? `Now also needs an approval (LOA), because the matching record did: ${approval}.` : '',
   ].filter(Boolean).join(' ');
 }
 

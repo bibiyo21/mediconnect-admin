@@ -348,3 +348,13 @@ test('an acceptance waits for the plans of the chosen HMO, so "All plans" is nev
   await expect(page.getByText('Patients see it after MediConnect verifies it.')).toBeVisible();
   expect(sent).toHaveLength(1);
 });
+
+test('coverage checks say why coverage cannot be confirmed, before staff call the HMO (gate m-3)', async ({ page }) => {
+  await mockHmo(page, ['CLINIC_STAFF']);
+  await page.route(/\/api\/v1\/me\/clinics$/, (r) => r.fulfill(ok([{ id: CLINIC, name: 'Example Clinic' }])));
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/management$/, (r) => r.fulfill(ok({ id: CLINIC, name: 'Example Clinic', locations: [{ id: LOCATION, name: 'Main branch' }] })));
+  await page.route(/\/api\/v1\/hmos\/coverage-checks(\?.*)?$/, (r) => r.fulfill(ok([{ ...check, blocking_reason: { code: 'membership_not_valid_on_date', message: 'The HMO card is not valid on the date of the visit.' } }])));
+  await page.goto('/coverage-checks');
+  await expect(page.getByText('The HMO card is not valid on the date of the visit.', { exact: false })).toBeVisible({ timeout: 60_000 });
+  await clean(page);
+});

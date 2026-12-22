@@ -40,6 +40,15 @@ describe('mergeSummary', () => {
     expect(mergeSummary({ hmo_plans: 3 })).toBe('The organizations were merged.');
   });
 
+  it('reports ended rows and kept approval rules, and counts a longer waiting request once (gate m-2)', () => {
+    expect(mergeSummary({ ended_hmo_clinic_accreditations: 1, ended_hmo_doctor_acceptance: 2, ended_hmo_memberships: 0 }))
+      .toBe('The organizations were merged. Ended, because the destination already has a request or approval for the same place and start date: 1 clinic accreditation, 2 doctor acceptances.');
+    expect(mergeSummary({ replaced_hmo_clinic_accreditations: 1, replaced_longer_waiting_requests: 1 }))
+      .toBe('The organizations were merged. Ended at the destination and replaced by the verified one: 1 clinic accreditation. Waiting requests that asked for a longer period than the verified one that replaced them: 1. Ask for them to be submitted again if still wanted.');
+    expect(mergeSummary({ loa_required_kept_hmo_doctor_acceptance: 1 }))
+      .toBe('The organizations were merged. Now also needs an approval (LOA), because the matching record did: 1 doctor acceptance.');
+  });
+
   it('gives the name left out its own reason: a third organization uses it', () => {
     expect(mergeSummary({ skipped_source_name_alias: 1 }))
       .toBe('The organizations were merged. The old name was not kept, because another organization uses it. Check that organization.');

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { DOCTOR_ID, mockApi, users } from './helpers';
+import { axeViolations, DOCTOR_ID, expectNoHorizontalScroll, mockApi, users } from './helpers';
 
 test('sign in: wrong password, then password and authenticator code', async ({ page }) => {
   await mockApi(page, { session: 'signedOut' });
@@ -279,3 +279,26 @@ test('sign-in waits for the first session check, so its late answer cannot repla
   await expect(button).toBeEnabled();
   expect(checks).toBe(1);
 });
+
+test('a sign-in check that hangs is aborted: Sign in is enabled and the page says why (gate m-4)', async ({ page }) => {
+  await mockApi(page, { session: 'signedOut' });
+  await page.route(/\/api\/v1\/auth\/me$/, () => {}); // never answered
+  await page.goto('/sign-in');
+  await expect(page.getByText('Checking your sign-in…')).toBeVisible({ timeout: 60_000 });
+  const button = page.getByRole('button', { name: 'Sign in' });
+  await expect(button).toBeDisabled();
+  await expect(button).toBeEnabled({ timeout: 20_000 });
+  await expect(page.getByText('We could not check your sign-in.', { exact: false })).toBeVisible();
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+for (const failure of ['a server error', 'no network']) {
+  test(`a sign-in check that ends in ${failure} enables Sign in and says so`, async ({ page }) => {
+    await mockApi(page, { session: 'signedOut' });
+    await page.route(/\/api\/v1\/auth\/me$/, (r) => failure === 'no network' ? r.abort() : r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ success: false, code: 'SERVER_ERROR', message: 'x', errors: {} }) }));
+    await page.goto('/sign-in');
+    await expect(page.getByText('We could not check your sign-in.', { exact: false })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+  });
+}
