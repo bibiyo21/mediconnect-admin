@@ -158,7 +158,7 @@ export function MergeForm({ source, destination, onMerged, onCancel }: { source:
     if (!into || reason.trim().length < 10) return setMissing(true);
     setMissing(false);
     void write.send(`merge:${source.id}`, { destination_hmo_id: into.id, reason: reason.trim() }, async (key, body) =>
-      unwrap(await api.POST('/admin/hmos/{id}/merge', { params: { path: { id: source.id } }, headers: { 'Idempotency-Key': key }, body })), { onDone: onMerged });
+      unwrap(await api.POST('/admin/hmos/{id}/merge', { params: { path: { id: source.id }, header: { 'Idempotency-Key': key } }, body })), { onDone: onMerged });
   };
 
   return (

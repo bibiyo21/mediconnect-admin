@@ -68,7 +68,7 @@ function Details({ hmo, onDone, reload }: { hmo: Hmo; onDone: Done; reload: () =
       { ...organizationBody(form), verification_status: verification as 'VERIFIED', status: status as 'ACTIVE' },
     );
     if (Object.keys(body).length === 0 && !write.pending) return onDone('Nothing was changed.');
-    void write.send(`update:${hmo.id}`, body, async (key, b) => unwrap(await api.PATCH('/admin/hmos/{id}', { params: { path: { id: hmo.id } }, headers: { 'Idempotency-Key': key }, body: b })),
+    void write.send(`update:${hmo.id}`, body, async (key, b) => unwrap(await api.PATCH('/admin/hmos/{id}', { params: { path: { id: hmo.id }, header: { 'Idempotency-Key': key } }, body: b })),
       { onDone: () => onDone('Organization saved.'), onRefused: reload });
   };
 
@@ -97,7 +97,7 @@ function Alias({ id, onDone }: { id: string; onDone: Done }) {
     <Card title="Other names">
       <WriteForm write={write} label="Add another name" submitLabel="Add name"
         onSubmit={() => void write.send(`alias:${id}`, { alias_name: name.trim(), alias_type: type as 'BRAND' }, async (key, body) =>
-          unwrap(await api.POST('/admin/hmos/{id}/aliases', { params: { path: { id } }, headers: { 'Idempotency-Key': key }, body })),
+          unwrap(await api.POST('/admin/hmos/{id}/aliases', { params: { path: { id }, header: { 'Idempotency-Key': key } }, body })),
         { onDone: () => { onDone(`Added the name ${name.trim()}.`); setName(''); } })}>
         <div className="filters">
           <TextField label="Other name" value={name} onChange={(e) => setName(e.target.value)} error={fieldError(write.error, 'alias_name')} required />
@@ -169,8 +169,8 @@ function PlanForm({ hmoId, plan, onSaved, onCancel }: { hmoId: string; plan?: Pl
     const body = plan ? changedFields(toBody(opened), full) : full;
     if (Object.keys(body).length === 0 && !write.pending) return onSaved('Nothing was changed.');
     void write.send(`plan:${plan?.id ?? 'new'}`, body as typeof full, async (key, b) => unwrap(plan
-      ? await api.PATCH('/admin/hmos/{id}/plans/{planId}', { params: { path: { id: hmoId, planId: plan.id } }, headers: { 'Idempotency-Key': key }, body: b })
-      : await api.POST('/admin/hmos/{id}/plans', { params: { path: { id: hmoId } }, headers: { 'Idempotency-Key': key }, body: b })),
+      ? await api.PATCH('/admin/hmos/{id}/plans/{planId}', { params: { path: { id: hmoId, planId: plan.id }, header: { 'Idempotency-Key': key } }, body: b })
+      : await api.POST('/admin/hmos/{id}/plans', { params: { path: { id: hmoId }, header: { 'Idempotency-Key': key } }, body: b })),
     { onDone: () => onSaved(`Saved the plan ${full.plan_name}.`) });
   };
 
@@ -233,7 +233,7 @@ function Benefits({ hmoId, plan, onChanged }: { hmoId: string; plan: Plan; onCha
       {open ? (
         <WriteForm write={add} label={`New benefit of ${plan.name}`} submitLabel="Add benefit" onCancel={(unknown) => { setOpen(false); if (unknown) onChanged(); }}
           onSubmit={() => void add.send(`benefit:${plan.id}`, { benefit_type: f.benefit_type.trim(), description: f.description.trim(), source_reference: f.source_reference.trim() }, async (key, body) =>
-            unwrap(await api.POST('/admin/hmos/{id}/plans/{planId}/benefits', { params: { path: { id: hmoId, planId: plan.id } }, headers: { 'Idempotency-Key': key }, body })),
+            unwrap(await api.POST('/admin/hmos/{id}/plans/{planId}/benefits', { params: { path: { id: hmoId, planId: plan.id }, header: { 'Idempotency-Key': key } }, body })),
           { onDone: () => { setOpen(false); setF({ benefit_type: '', description: '', source_reference: '' }); onChanged(); } })}>
           <div className="filters">
             <TextField label="Benefit" value={f.benefit_type} onChange={set('benefit_type')} error={fieldError(add.error, 'benefit_type')} required />

@@ -98,7 +98,7 @@ function Check({ check: c, timezone, reload, onDone, onRefused }: { check: Cover
     if (!answer || (answer === 'VERIFIED' && c.loa_required && !loa.trim())) return setMissing(true);
     setMissing(false);
     const body = coverageBody(c, answer as 'VERIFIED', loa, notes);
-    void write.send(`decide:${c.id}`, body, async (key, b) => unwrap(await api.PATCH('/hmos/coverage-checks/{id}', { params: { path: { id: c.id } }, headers: { 'Idempotency-Key': key }, body: b })), {
+    void write.send(`decide:${c.id}`, body, async (key, b) => unwrap(await api.PATCH('/hmos/coverage-checks/{id}', { params: { path: { id: c.id }, header: { 'Idempotency-Key': key } }, body: b })), {
       onDone: () => {
         setOpen(false);
         setAnswer('');

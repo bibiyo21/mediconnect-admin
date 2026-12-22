@@ -16,7 +16,7 @@ const hmo = {
   verification_status: 'VERIFIED', source_reference: 'Synthetic list', source_date: null, verified_at: null, is_active: true, status: 'ACTIVE', merged_into_hmo_id: null, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
 };
 const accreditation = {
-  id: ACC, clinic_id: CLINIC, hmo: { id: HMO, name: 'Example Health' }, clinic_location_id: LOCATION, accreditation_reference: 'REF-1', effective_from: '2026-12-01', effective_until: null,
+  id: ACC, clinic_id: CLINIC, clinic_name: 'Example Clinic', location_name: 'Main branch', rejection_reason: null, hmo: { id: HMO, name: 'Example Health' }, clinic_location_id: LOCATION, accreditation_reference: 'REF-1', effective_from: '2026-12-01', effective_until: null,
   verification_status: 'PENDING', documents: [{ id: 'doc1', document_type: 'ACCREDITATION_LETTER', scan_status: 'CLEAN', approved: false }], history: [{ from: null, to: 'PENDING', actor_id: null, reason: null, occurred_at: '2026-12-01T02:00:00Z' }],
 };
 const check = {

@@ -56,6 +56,7 @@ function AccreditationRow({ item: a }: { item: Accreditation }) {
   return (
     <Card title={`${a.hmo.name} accreditation`}>
       <div className="badges"><Badge tone={v?.tone}>{v?.label ?? a.verification_status}</Badge></div>
+      <p>{a.clinic_name} · {a.location_name}</p>
       <p className="muted">From {a.effective_from}{a.effective_until ? ` to ${a.effective_until}` : ''} · {a.documents.length} {a.documents.length === 1 ? 'document' : 'documents'}</p>
       <p><Link href={`/hmo-reviews/accreditations/${a.id}`}>Open the {a.hmo.name} accreditation from {a.effective_from}</Link></p>
     </Card>
@@ -65,9 +66,7 @@ function AccreditationRow({ item: a }: { item: Accreditation }) {
 const CONSULTATION: Record<string, string> = { IN_PERSON: 'In person', ONLINE: 'Online', VIDEO: 'Video' };
 
 function AcceptanceRow({ item: a, onDone, reload }: { item: Acceptance; onDone: (m: string) => void; reload: (error?: unknown) => void }) {
-  // The list carries only the doctor's id; the public profile gives the name when the doctor is listed.
-  const { data: doctor } = useLoad(async () => (unwrap(await api.GET('/doctors/{doctorId}', { params: { path: { doctorId: a.doctor_id } } })) as { display_name?: string }).display_name ?? null, [a.doctor_id]);
-  const name = doctor ?? `Doctor ${a.doctor_id.slice(-6)}`;
+  const name = a.doctor_name;
   const v = VERIFICATION[a.verification_status];
   const waiting = a.verification_status === 'PENDING' || a.verification_status === 'SELF_REPORTED';
   return (
@@ -75,6 +74,7 @@ function AcceptanceRow({ item: a, onDone, reload }: { item: Acceptance; onDone: 
       <div className="badges"><Badge tone={v?.tone}>{v?.label ?? a.verification_status}</Badge>{a.expired ? <Badge>Past end date</Badge> : null}</div>
       <dl className="details">
         <dt>Plan</dt><dd>{a.plan?.name || 'All plans'}</dd>
+        <dt>Clinic</dt><dd>{a.clinic_name ? `${a.clinic_name} · ${a.location_name}` : 'No clinic location'}</dd>
         <dt>Visit type</dt><dd>{CONSULTATION[a.consultation_type] ?? a.consultation_type}</dd>
         <dt>Dates</dt><dd>From {a.effective_from}{a.effective_until ? ` to ${a.effective_until}` : ''}</dd>
         <dt>Approval (LOA) needed</dt><dd>{a.loa_required === null ? 'Not known' : a.loa_required ? 'Yes' : 'No'}</dd>
@@ -83,7 +83,7 @@ function AcceptanceRow({ item: a, onDone, reload }: { item: Acceptance; onDone: 
       <ReviewActions id={a.id} subject={`${name}, ${a.hmo.name}`} canVerify={waiting} canReject={waiting || a.verification_status === 'VERIFIED'} reload={reload}
         onDone={(verdict) => onDone(verdict === 'verify' ? 'The acceptance was verified.' : 'The acceptance was rejected.')}
         send={async (verdict, note, key) => {
-          const request = { params: { path: { id: a.id } }, headers: { 'Idempotency-Key': key } };
+          const request = { params: { path: { id: a.id }, header: { 'Idempotency-Key': key } } };
           return unwrap(verdict === 'verify'
             ? await api.POST('/admin/hmo-reviews/acceptances/{id}/verify', { ...request, body: { note } })
             : await api.POST('/admin/hmo-reviews/acceptances/{id}/reject', { ...request, body: { note: note ?? '' } }));

@@ -81,7 +81,7 @@ function Decision({ submission: s, action, candidates, onDone, reload, onCancel 
   const submit = () => {
     if ((action === 'resolve' && !hmoId) || (needsNote && note.trim().length < 3)) return setMissing(true);
     setMissing(false);
-    const request = (key: string) => ({ params: { path: { id: s.id } }, headers: { 'Idempotency-Key': key } });
+    const request = (key: string) => ({ params: { path: { id: s.id }, header: { 'Idempotency-Key': key } } });
     const opts = { onRefused: reload };
     if (action === 'resolve') {
       void write.send(`resolve:${s.id}`, { hmo_id: hmoId, note: orNull(note) }, async (key, body) => unwrap(await api.POST('/admin/hmos/submissions/{id}/resolve', { ...request(key), body })),

@@ -53,7 +53,7 @@ function LocationAccreditations({ clinicId, locationId }: { clinicId: string; lo
     setMissing(false);
     setOutcome(null);
     const body = { hmo_id: form.hmo_id, accreditation_reference: orNull(form.reference), effective_from: form.from, effective_until: orNull(form.until) };
-    void write.send('submit', body, async (key, b) => unwrap(await api.POST('/clinics/{clinicId}/locations/{locationId}/hmo-accreditations', { params: { path }, headers: { 'Idempotency-Key': key }, body: b })),
+    void write.send('submit', body, async (key, b) => unwrap(await api.POST('/clinics/{clinicId}/locations/{locationId}/hmo-accreditations', { params: { path, header: { 'Idempotency-Key': key } }, body: b })),
       { onDone: () => { setForm(EMPTY); setOutcome({ tone: 'success', text: 'Submitted. Now add the proof document below.' }); reload(); }, onRefused: reload });
   };
 
@@ -110,6 +110,7 @@ function Item({ path, item: a, reload, onDone }: { path: { clinicId: string; loc
     <Card title={`${a.hmo.name}, from ${a.effective_from}`}>
       <div className="badges"><Badge tone={v?.tone}>{v?.label ?? a.verification_status}</Badge></div>
       <p className="muted">{a.accreditation_reference ? `Reference ${a.accreditation_reference} · ` : ''}{a.effective_until ? `Until ${a.effective_until}` : 'No end date'}</p>
+      {a.rejection_reason ? <Notice tone="error">Rejected: {a.rejection_reason}</Notice> : null}
       {a.documents.length > 0 ? (
         <ul className="settings-list">
           {a.documents.map((d) => (

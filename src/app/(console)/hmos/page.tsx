@@ -79,7 +79,7 @@ function NewOrganization({ onClose, onAdded }: { onClose: (changed: boolean) => 
     <Card title="Add organization">
       <WriteForm write={write} label="Add organization" submitLabel="Save organization" onCancel={onClose}
         onSubmit={() => void write.send('create', { ...organizationBody(form), verify: verify === 'true' }, async (key, body) =>
-          unwrap(await api.POST('/admin/hmos', { headers: { 'Idempotency-Key': key }, body })), { onDone: () => onAdded(form.canonical_name.trim()) })}>
+          unwrap(await api.POST('/admin/hmos', { params: { header: { 'Idempotency-Key': key } }, body })), { onDone: () => onAdded(form.canonical_name.trim()) })}>
         <OrganizationInputs value={form} onChange={setForm} error={write.error} />
         <SelectField label="Verify now" value={verify} onChange={(e) => setVerify(e.target.value)}>
           <option value="false">No, keep it hidden from patients</option>

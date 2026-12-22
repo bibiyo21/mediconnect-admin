@@ -64,7 +64,7 @@ function PairCard({ pair: d, reload, onDone }: { pair: Duplicate; reload: (error
       {d.review_status === 'OPEN' ? (
         <WriteForm write={write} label={`Decision for ${d.source.name} and ${d.candidate.name}`} submitLabel="Record decision"
           onSubmit={() => void write.send(`classify:${d.id}`, { relationship_type: relationship as 'NOT_DUPLICATE', note: orNull(note) }, async (key, body) =>
-            unwrap(await api.POST('/admin/hmos/duplicates/{id}/classify', { params: { path: { id: d.id } }, headers: { 'Idempotency-Key': key }, body })),
+            unwrap(await api.POST('/admin/hmos/duplicates/{id}/classify', { params: { path: { id: d.id }, header: { 'Idempotency-Key': key } }, body })),
           { onDone: () => onDone('The decision was recorded.'), onRefused: reload })}>
           <div className="filters">
             <SelectField label="Relationship" value={relationship} onChange={(e) => setRelationship(e.target.value)}>
