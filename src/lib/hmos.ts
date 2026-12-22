@@ -84,6 +84,21 @@ export function changedFields<T extends object>(opened: T, now: T): Partial<T> {
 /** Empty form fields are sent as null, never as ''. */
 export const orNull = (value: string): string | null => value.trim() || null;
 
+export const EMPTY_ACCEPTANCE = { hmo_id: '', plan: '', loa: '', from: '', until: '' };
+
+/** A clinic submits in-person acceptance only; online acceptance is the doctor's to add. */
+export function acceptanceBody(f: typeof EMPTY_ACCEPTANCE, locationId: string): S['StoreAcceptanceRequest'] {
+  return {
+    hmo_id: f.hmo_id,
+    hmo_plan_id: f.plan || null,
+    consultation_type: 'IN_PERSON',
+    clinic_location_id: locationId,
+    effective_from: f.from,
+    effective_until: orNull(f.until),
+    loa_required: f.loa ? f.loa === 'yes' : null,
+  };
+}
+
 /** The body of a coverage answer. An appointment answer names the time shown, so the server can refuse it when the visit moved (409 visit_moved). */
 export function coverageBody(check: CoverageCheck, answer: S['DecideCoverageCheckRequest']['status'], loa: string, notes: string): S['DecideCoverageCheckRequest'] {
   return {

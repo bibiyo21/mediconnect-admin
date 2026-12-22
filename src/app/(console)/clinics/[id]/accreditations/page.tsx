@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { DoctorAcceptances } from '@/components/DoctorAcceptances';
 import { HmoPicker, useHmoWrite, WriteForm, type Outcome } from '@/components/hmo';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, unwrap } from '@/lib/api';
@@ -23,7 +24,7 @@ export default function ClinicAccreditations() {
   return (
     <>
       <p><Link href={`/clinics/${id}`}>← {clinic.name}</Link></p>
-      <PageHeader title="HMO accreditation" description="Submit each location's accreditation with its proof. Patients see it only after MediConnect verifies it." />
+      <PageHeader title="HMO accreditation" description="Submit each location's accreditation with its proof, and the HMOs its doctors accept. Patients see them only after MediConnect verifies them." />
       {!location ? <StateMessage state="empty" message="This clinic has no locations yet." /> : (
         <>
           <div className="filters">
@@ -32,6 +33,7 @@ export default function ClinicAccreditations() {
             </SelectField>
           </div>
           <LocationAccreditations key={location.id} clinicId={id} locationId={location.id} />
+          <DoctorAcceptances key={`acceptances-${location.id}`} clinicId={id} locationId={location.id} />
         </>
       )}
     </>

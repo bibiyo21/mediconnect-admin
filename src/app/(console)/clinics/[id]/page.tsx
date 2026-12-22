@@ -38,7 +38,7 @@ export default function ClinicPage() {
 
       <ClinicDetails clinic={shown} onDone={done} />
       {/* hmos.manage_accreditation: managers of this clinic and platform admins. */}
-      {hasRole(account, 'CLINIC_MANAGER', 'ADMIN', 'SUPER_ADMIN') ? <p><Link href={`/clinics/${shown.id}/accreditations`}>HMO accreditation</Link></p> : null}
+      {hasRole(account, 'CLINIC_MANAGER', 'ADMIN', 'SUPER_ADMIN') ? <p><Link href={`/clinics/${shown.id}/accreditations`}>HMO accreditation and doctor acceptance</Link></p> : null}
       {shown.locations.length === 0 ? <StateMessage state="empty" message="This clinic has no locations yet." /> : null}
       {shown.locations.map((l) => <LocationCard key={l.id} clinic={shown} location={l} onDone={done} />)}
       {can.update ? <NewLocation clinicId={shown.id} onDone={done} /> : null}

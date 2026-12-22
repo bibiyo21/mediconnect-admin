@@ -1,5 +1,5 @@
 import { ApiError } from '@/lib/api';
-import { changedFields, coverageBody, hmoMessage, isRefusal, orNull, pickerOptions, rowErrors, type CoverageCheck } from '@/lib/hmos';
+import { acceptanceBody, EMPTY_ACCEPTANCE, changedFields, coverageBody, hmoMessage, isRefusal, orNull, pickerOptions, rowErrors, type CoverageCheck } from '@/lib/hmos';
 import { describe, expect, it } from 'vitest';
 
 const visit = { appointment: { id: 'a1', reference_code: 'MC-1', starts_at: '2027-01-12T02:00:00Z' }, walk_in: null } as unknown as CoverageCheck;
@@ -92,5 +92,14 @@ describe('register import refusals', () => {
 
   it('blocks approval of a rejected organization', () => {
     expect(rowErrors({ validation_errors: ['organization_rejected'] }).blocked).toBe(true);
+  });
+});
+
+describe('acceptanceBody', () => {
+  it('submits an in-person row for the location, with empty optional fields as null', () => {
+    expect(acceptanceBody({ ...EMPTY_ACCEPTANCE, hmo_id: 'h', from: '2027-01-01' }, 'l')).toEqual({
+      hmo_id: 'h', hmo_plan_id: null, consultation_type: 'IN_PERSON', clinic_location_id: 'l', effective_from: '2027-01-01', effective_until: null, loa_required: null,
+    });
+    expect(acceptanceBody({ ...EMPTY_ACCEPTANCE, hmo_id: 'h', from: '2027-01-01', loa: 'no' }, 'l').loa_required).toBe(false);
   });
 });

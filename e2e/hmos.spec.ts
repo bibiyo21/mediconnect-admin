@@ -75,6 +75,28 @@ test('clinic accreditation page: submit needs an HMO and a start date', async ({
   await clean(page);
 });
 
+test('clinic manager submits an in-person HMO acceptance for a doctor', async ({ page }) => {
+  await mockHmo(page, ['CLINIC_MANAGER']);
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/management$/, (r) => r.fulfill(ok({ id: CLINIC, name: 'Example Clinic', locations: [{ id: LOCATION, name: 'Main branch' }] })));
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/doctor-assignments$/, (r) => r.fulfill(ok([{ id: 'as1', status: 'ACTIVE', doctor_profile_id: 'd1', doctor_display_name: 'Dr. Example', clinic_location_id: LOCATION }])));
+  await page.route(/\/api\/v1\/doctors\/d1\/accepted-hmos\/records$/, (r) => r.fulfill(ok([])));
+  await page.route(/\/api\/v1\/hmos\/[0-9a-f-]+\/plans$/, (r) => r.fulfill(ok([])));
+  const sent: Request[] = [];
+  await page.route(/\/api\/v1\/doctors\/d1\/accepted-hmos$/, (r) => { sent.push(r.request()); return r.fulfill(json(201, { success: true, data: {}, message: null })); });
+  await page.goto(`/clinics/${CLINIC}/accreditations`);
+  const form = page.getByRole('form', { name: 'Add an accepted HMO' });
+  await form.getByRole('button', { name: 'Submit acceptance' }).click({ timeout: 60_000 });
+  await expect(form.getByText('Choose the accepted HMO.')).toBeVisible();
+  await form.getByLabel('Accepted HMO', { exact: true }).selectOption(HMO);
+  await form.getByLabel('Accepted from').fill('2026-12-01');
+  await clean(page);
+  await form.getByRole('button', { name: 'Submit acceptance' }).click();
+  await expect(page.getByText('Patients see it after MediConnect verifies it.')).toBeVisible();
+  expect(sent).toHaveLength(1);
+  expect(sent[0].postDataJSON()).toEqual({ hmo_id: HMO, hmo_plan_id: null, consultation_type: 'IN_PERSON', clinic_location_id: LOCATION, effective_from: '2026-12-01', effective_until: null, loa_required: null });
+  expect(sent[0].headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+});
+
 test('coverage answer sends the visit time; a moved visit is refused and the list is read again', async ({ page }) => {
   await mockHmo(page, ['CLINIC_STAFF']);
   const sent: Request[] = [];
