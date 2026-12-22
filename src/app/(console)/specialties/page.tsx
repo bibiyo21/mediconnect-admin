@@ -153,7 +153,7 @@ function SpecialtyRow({ specialty, onChanged }: { specialty: Specialty; onChange
         <div className="row-actions">
           <Button variant="secondary" onClick={() => setEditing(true)} aria-label={`Edit ${specialty.name}`}>Edit</Button>
           {specialty.review_status === 'PENDING_REVIEW' ? (
-            <Button variant="secondary" loading={busy === 'review'} onClick={() => void patch({ reviewed: true }, `${specialty.name} marked as reviewed.`, 'review')} aria-label={`Mark ${specialty.name} as reviewed`}>Mark reviewed</Button>
+            <Button variant="secondary" loading={busy === 'review'} onClick={() => void patch({ reviewed: true }, `${specialty.name} marked as reviewed.`, 'review')} aria-label={`Mark reviewed: ${specialty.name}`}>Mark reviewed</Button>
           ) : null}
           <Button variant={specialty.is_active ? 'danger' : 'secondary'} loading={busy === 'active'} onClick={() => void patch({ is_active: !specialty.is_active }, `${specialty.name} ${specialty.is_active ? 'deactivated' : 'reactivated'}.`, 'active')} aria-label={`${specialty.is_active ? 'Deactivate' : 'Reactivate'} ${specialty.name}`}>
             {specialty.is_active ? 'Deactivate' : 'Reactivate'}

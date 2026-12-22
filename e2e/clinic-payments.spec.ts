@@ -192,12 +192,12 @@ test('Finance: balances as owed, the three views, the clinic filter and dates', 
   await page.getByLabel('Show', { exact: true }).selectOption('voided');
   await expect(visitCard).toContainText('Wrong amount');
   await expect(visitCard).toContainText('Commission reversed');
-  await expect(page.getByRole('button', { name: /Void the record/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Void record/ })).toHaveCount(0);
   await page.getByLabel('Show', { exact: true }).selectOption('missing');
   await expect(visitCard).toContainText('Patient has not agreed to pay in the app');
   await clean(page);
 
-  await balances.getByRole('button', { name: 'Show only Santos Family Clinic' }).click();
+  await balances.getByRole('button', { name: 'Show only this clinic: Santos Family Clinic' }).click();
   await expect.poll(() => queries.at(-1)?.get('clinic_id')).toBe(clinic.id);
   await page.getByLabel('From').fill('2027-01-11');
   await page.getByLabel('To').fill('2027-01-12');
@@ -211,7 +211,7 @@ test('Finance: balances as owed, the three views, the clinic filter and dates', 
 
 test('Finance voids a record with a reason and a fresh code', async ({ page }) => {
   const { voids } = await openFinance(page, ['FINANCE_OFFICER'], { stepUpFirst: true });
-  await page.getByRole('button', { name: 'Void the record for visit MC-TEST01' }).click();
+  await page.getByRole('button', { name: 'Void record for visit MC-TEST01' }).click();
   const dialog = page.getByRole('dialog', { name: 'Void this record?' });
   await dialog.getByRole('button', { name: 'Void record' }).click();
   await expect(dialog).toContainText('Choose a reason.');
@@ -247,7 +247,7 @@ test('an unanswered void repeats the same request; its reason never reaches anot
   });
   await page.getByRole('button', { name: 'Refresh' }).click();
   const dialog = page.getByRole('dialog', { name: 'Void this record?' });
-  const open = (ref: string) => page.getByRole('button', { name: `Void the record for visit ${ref}` }).click();
+  const open = (ref: string) => page.getByRole('button', { name: `Void record for visit ${ref}` }).click();
 
   await open('MC-TEST01');
   await dialog.getByLabel('Reason').selectOption('WRONG_AMOUNT');
@@ -274,7 +274,7 @@ test('an unanswered void repeats the same request; its reason never reaches anot
 test('a conflict of interest is explained on the screen', async ({ page }) => {
   await openFinance(page);
   await page.route('**/clinic-payments/*/void', (r) => reply(r, 403, null, { code: 'FORBIDDEN', reason_code: 'conflict_of_interest', message: 'Someone else must void this record.' }));
-  await page.getByRole('button', { name: 'Void the record for visit MC-TEST01' }).click();
+  await page.getByRole('button', { name: 'Void record for visit MC-TEST01' }).click();
   await page.getByRole('dialog').getByLabel('Reason').selectOption('OTHER');
   await page.getByRole('dialog').getByRole('button', { name: 'Void record' }).click();
   await expect(page.getByText('Someone else must void this record. Your request changed nothing.')).toBeVisible();
@@ -285,7 +285,7 @@ test('a list row filters by its clinic even when nobody owes commission', async 
   await page.route(/\/api\/v1\/admin\/clinic-payments\/balances(\?.*)?$/, (r) => reply(r, 200, []));
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText('No clinic owes commission.')).toBeVisible();
-  await page.getByRole('button', { name: `Show only ${clinic.name} (from visit MC-TEST01)` }).click();
+  await page.getByRole('button', { name: `Show only this clinic: ${clinic.name} (from visit MC-TEST01)` }).click();
   await expect.poll(() => queries.at(-1)?.get('clinic_id')).toBe(clinic.id);
   await expect(page.getByRole('button', { name: 'Show all clinics' })).toBeVisible();
 });

@@ -119,7 +119,7 @@ test('specialties: medical admins see pending entries, add one, and mark one rev
   expect((await create).postDataJSON()).toEqual({ name: 'Sports Medicine', synonyms: ['sports doctor', 'sports physician'] });
 
   const review = page.waitForRequest((r) => r.method() === 'PATCH');
-  await page.getByRole('button', { name: 'Mark Cardiology as reviewed' }).click();
+  await page.getByRole('button', { name: 'Mark reviewed: Cardiology' }).click();
   expect((await review).postDataJSON()).toEqual({ reviewed: true });
   await expect(page.getByText('Cardiology marked as reviewed.')).toBeVisible();
 });

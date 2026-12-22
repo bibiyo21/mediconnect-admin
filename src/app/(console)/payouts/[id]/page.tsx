@@ -170,8 +170,8 @@ export default function PayoutDetail() {
               {p.status === 'DRAFT' && !p.can_approve ? <p className="muted">Someone else must approve this payout: you created it, or you are connected to the doctor.</p> : null}
               <div className="row-actions">
                 {p.status === 'DRAFT' && p.can_approve ? <Button onClick={() => start('approve')} aria-label={`Approve ${tag}`}>Approve</Button> : null}
-                {p.status === 'APPROVED' ? <Button onClick={() => start('mark-paid')} aria-label={`Record ${tag} as paid`}>Record as paid</Button> : null}
-                <Button variant="danger" onClick={() => start('cancel')} aria-label={`Cancel ${tag}`}>Cancel payout</Button>
+                {p.status === 'APPROVED' ? <Button onClick={() => start('mark-paid')} aria-label={`Record as paid: ${tag}`}>Record as paid</Button> : null}
+                <Button variant="danger" onClick={() => start('cancel')} aria-label={`Cancel payout: ${tag}`}>Cancel payout</Button>
               </div>
             </Card>
           )

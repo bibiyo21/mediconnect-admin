@@ -140,7 +140,7 @@ function Item({ path, item: a, reload, onDone }: { path: { clinicId: string; loc
           <p>Patients will no longer see this location as accredited by {a.hmo.name}. To restore it you submit it again.</p>
         </WriteForm>
       ) : (
-        <div><Button variant="ghost" onClick={() => setConfirming(true)} aria-label={`End ${a.hmo.name} accreditation from ${a.effective_from}`}>End accreditation</Button></div>
+        <div><Button variant="ghost" onClick={() => setConfirming(true)} aria-label={`End accreditation: ${a.hmo.name} from ${a.effective_from}`}>End accreditation</Button></div>
       )}
     </Card>
   );

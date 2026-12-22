@@ -139,7 +139,7 @@ function Screen() {
             {balances.data.rows.map((b) => (
               <li key={`${b.clinic.id}-${b.currency}`}>
                 <span>{b.clinic.name}: <strong>{b.formatted} owed</strong></span>
-                {clinic ? null : <Button variant="ghost" aria-label={`Show only ${b.clinic.name}`} onClick={() => only(b.clinic)}>Show only this clinic</Button>}
+                {clinic ? null : <Button variant="ghost" aria-label={`Show only this clinic: ${b.clinic.name}`} onClick={() => only(b.clinic)}>Show only this clinic</Button>}
               </li>
             ))}
           </ul>
@@ -218,9 +218,9 @@ function Row({ row, view, linkVisit, onVoid, onOnly }: { row: ClinicPaymentRow; 
       </dl>
       {linkVisit || onVoid || onOnly ? (
         <div className="row-actions">
-          {onOnly ? <Button variant="ghost" onClick={onOnly} aria-label={`Show only ${row.clinic.name} (from visit ${row.reference_code})`}>Show only this clinic</Button> : null}
+          {onOnly ? <Button variant="ghost" onClick={onOnly} aria-label={`Show only this clinic: ${row.clinic.name} (from visit ${row.reference_code})`}>Show only this clinic</Button> : null}
           {linkVisit ? <Link href={`/appointments/${row.appointment_id}`} className="button-link" aria-label={`Open visit ${row.reference_code}`}>Open visit</Link> : null}
-          {onVoid ? <Button variant="danger" onClick={onVoid} aria-label={`Void the record for visit ${row.reference_code}`}>Void record</Button> : null}
+          {onVoid ? <Button variant="danger" onClick={onVoid} aria-label={`Void record for visit ${row.reference_code}`}>Void record</Button> : null}
         </div>
       ) : null}
     </Card>

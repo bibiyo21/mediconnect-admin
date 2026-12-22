@@ -173,7 +173,7 @@ test('maker-checker: the creator has no approve button, and a server 403 closes 
   await openDetail(page, P.mine);
   await expect(page.getByText('Someone else must approve this payout')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Approve/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: `Cancel ${tag(P.mine)}` })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Cancel payout: ${tag(P.mine)}` })).toBeVisible();
 
   // The button can still be offered when the server knows better (an access change, a clinic link): the server decides.
   await page.goto(detail(P.draft));
@@ -214,7 +214,7 @@ test('unknown outcome: the retry repeats the same key and body, even after closi
   await expect(dialog.getByLabel('Reason')).toHaveAttribute('readonly', '');
   await dialog.getByRole('button', { name: 'Close and check' }).click();
   // Only the same request can be repeated; Cancel is not offered while the answer is unknown.
-  await expect(page.getByRole('button', { name: `Cancel ${tag(P.draft)}` })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Cancel payout: ${tag(P.draft)}` })).toHaveCount(0);
   await expect(page.getByText('No answer to your approval request yet')).toBeVisible();
 
   await page.getByRole('button', { name: 'Try approval again' }).click();
@@ -261,7 +261,7 @@ test('replayed key after an access change: say it may have succeeded and offer n
 test('mark paid: warns that it records a transfer already made, needs a bank reference and a confirmation', async ({ page }) => {
   await openDetail(page, P.approved);
   const sent = writes(page);
-  await page.getByRole('button', { name: `Record ${tag(P.approved)} as paid` }).click();
+  await page.getByRole('button', { name: `Record as paid: ${tag(P.approved)}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Record this payout as paid?' });
   await expect(dialog).toContainText('records a transfer that was already made outside MediConnect');
   await expect(dialog).toContainText('MediConnect does not send money');
@@ -285,7 +285,7 @@ test('mark paid: warns that it records a transfer already made, needs a bank ref
 
 test('mark paid: a reference already used is a field error and the dialog stays open', async ({ page }) => {
   await openDetail(page, P.approved);
-  await page.getByRole('button', { name: `Record ${tag(P.approved)} as paid` }).click();
+  await page.getByRole('button', { name: `Record as paid: ${tag(P.approved)}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Record this payout as paid?' });
   await dialog.getByLabel('Bank reference').fill('USED-0001');
   await dialog.getByLabel('The transfer has already been made').check();
@@ -298,7 +298,7 @@ test('stale account 409 on mark paid shows the safe guidance and does not push t
   await openDetail(page, P.approved);
   const message = 'The doctor\'s payout account is no longer the one this payout names. Do not make a new transfer yet: first check with the bank whether the transfer to the original account was made. If it was, do not cancel this payout (that would release the money to be paid again): report it so it can be reconciled by hand. If it was not, cancel this payout and make a new one.';
   await page.route(url.markPaid, (r) => r.fulfill(refuse('payout_account_changed', message)));
-  await page.getByRole('button', { name: `Record ${tag(P.approved)} as paid` }).click();
+  await page.getByRole('button', { name: `Record as paid: ${tag(P.approved)}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Record this payout as paid?' });
   await dialog.getByLabel('Bank reference').fill('BDO-556677');
   await dialog.getByLabel('The transfer has already been made').check();
@@ -313,7 +313,7 @@ test('stale account 409 on mark paid shows the safe guidance and does not push t
 test('cancel: an approved payout needs the "no transfer was made" confirmation and a reason', async ({ page }) => {
   await openDetail(page, P.approved);
   const sent = writes(page);
-  await page.getByRole('button', { name: `Cancel ${tag(P.approved)}` }).click();
+  await page.getByRole('button', { name: `Cancel payout: ${tag(P.approved)}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Cancel this payout?' });
   await expect(dialog).toContainText('If the transfer was already made, do not cancel');
   await dialog.getByLabel('Reason').fill('Doctor asked to wait');
@@ -328,7 +328,7 @@ test('cancel: an approved payout needs the "no transfer was made" confirmation a
 
 test('cancel: a draft needs only a reason', async ({ page }) => {
   await openDetail(page, P.draft);
-  await page.getByRole('button', { name: `Cancel ${tag(P.draft)}` }).click();
+  await page.getByRole('button', { name: `Cancel payout: ${tag(P.draft)}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Cancel this payout?' });
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await dialog.getByLabel('Reason').fill('Wrong amount');
@@ -341,7 +341,7 @@ test('cancel: a stale page (loaded as DRAFT, now APPROVED) is refused by expecte
   const sent = writes(page);
   // Someone else approved it after this page was read.
   state.payouts = state.payouts.map((row) => (row.id === P.draft.id ? { ...row, status: 'APPROVED', approved_by: OTHER_USER } : row));
-  await page.getByRole('button', { name: `Cancel ${tag(P.draft)}` }).click();
+  await page.getByRole('button', { name: `Cancel payout: ${tag(P.draft)}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Cancel this payout?' });
   await dialog.getByLabel('Reason').fill('Wrong amount');
   await dialog.getByRole('button', { name: 'Cancel payout' }).click();
@@ -352,14 +352,14 @@ test('cancel: a stale page (loaded as DRAFT, now APPROVED) is refused by expecte
   // Read again: it is APPROVED, so a cancel now needs the no-transfer confirmation.
   await expect(page.getByText('Approved, transfer not recorded').first()).toBeVisible();
   expect(state.payouts.find((row) => row.id === P.draft.id)?.status).toBe('APPROVED');
-  await page.getByRole('button', { name: `Cancel ${tag(P.draft)}` }).click();
+  await page.getByRole('button', { name: `Cancel payout: ${tag(P.draft)}` }).click();
   await expect(page.getByRole('dialog', { name: 'Cancel this payout?' }).getByRole('checkbox')).toHaveCount(1);
 });
 
 test('approve and mark paid also send the status the page showed, and a changed status is explained', async ({ page }) => {
   const state = await openDetail(page, P.approved);
   state.payouts = state.payouts.map((row) => (row.id === P.approved.id ? { ...row, status: 'CANCELLED' } : row));
-  await page.getByRole('button', { name: `Record ${tag(P.approved)} as paid` }).click();
+  await page.getByRole('button', { name: `Record as paid: ${tag(P.approved)}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Record this payout as paid?' });
   await dialog.getByLabel('Bank reference').fill('BDO-112233');
   await dialog.getByLabel(/The transfer has already been made/).check();

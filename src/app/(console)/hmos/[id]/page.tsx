@@ -218,7 +218,7 @@ function Benefits({ hmoId, plan, onChanged }: { hmoId: string; plan: Plan; onCha
             <span>{b.benefit_type}: {b.description}</span>
             {confirming === b.id ? (
               <span className="row-actions">
-                <Button variant="danger" loading={remove.busy} aria-label={`Confirm removing benefit ${b.benefit_type} from ${plan.name}`}
+                <Button variant="danger" loading={remove.busy} aria-label={`Confirm removal of benefit ${b.benefit_type} from ${plan.name}`}
                   onClick={() => void remove.send(`remove:${b.id}`, null, async () =>
                     unwrap(await api.DELETE('/admin/hmos/{id}/plans/{planId}/benefits/{benefitId}', { params: { path: { id: hmoId, planId: plan.id, benefitId: b.id } } })),
                   { onDone: () => { setConfirming(null); onChanged(); }, onRefused: onChanged })}>Confirm removal</Button>
