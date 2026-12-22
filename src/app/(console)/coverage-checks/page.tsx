@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useHmoWrite, WriteForm, type Outcome } from '@/components/hmo';
 import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
-import { api, fieldError, formatDateTime, unwrap } from '@/lib/api';
+import { api, ApiError, fieldError, formatDateTime, unwrap } from '@/lib/api';
 import type { ClinicDetail, ClinicSummary } from '@/lib/clinics';
 import { COVERAGE, coverageBody, hmoMessage, type CoverageCheck } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
@@ -69,7 +69,7 @@ function Queue({ locations, locationId, onLocation }: { locations: ClinicDetail[
       </div>
       {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
       {loading && !current ? <StateMessage state="loading" message="Loading coverage checks" /> : null}
-      {error ? <StateMessage state="error" message={hmoMessage(error)} onRetry={reload} /> : null}
+      {error ? <StateMessage state="error" message={error instanceof ApiError && error.status === 403 ? 'You are not assigned to this location. Choose another location.' : hmoMessage(error)} onRetry={reload} /> : null}
       {!error && current && current.rows.length === 0 ? <StateMessage state="empty" message="No coverage checks here." /> : null}
       {!error ? current?.rows.map((c) => (
         // The time is part of the key: a moved visit gets a fresh, closed form.
@@ -99,7 +99,13 @@ function Check({ check: c, timezone, reload, onDone, onRefused }: { check: Cover
     setMissing(false);
     const body = coverageBody(c, answer as 'VERIFIED', loa, notes);
     void write.send(`decide:${c.id}`, body, async (key, b) => unwrap(await api.PATCH('/hmos/coverage-checks/{id}', { params: { path: { id: c.id } }, headers: { 'Idempotency-Key': key }, body: b })), {
-      onDone: () => onDone(`${visit}: answer recorded.`),
+      onDone: () => {
+        setOpen(false);
+        setAnswer('');
+        setLoa('');
+        setNotes('');
+        onDone(`${visit}: answer recorded.`);
+      },
       onRefused: (error) => onRefused(`${visit} was not changed: ${hmoMessage(error)} The list has been read again.`),
     });
   };
@@ -124,7 +130,7 @@ function Check({ check: c, timezone, reload, onDone, onRefused }: { check: Cover
             <option value="UNAVAILABLE">Could not reach the HMO</option>
           </SelectField>
           {missing && !answer ? <p className="field__error" role="alert">Choose an answer.</p> : null}
-          {answer === 'REJECTED' || answer === 'UNAVAILABLE' ? <p className="muted">The visit stays booked. The patient is told and can choose to pay or cancel.</p> : null}
+          {answer === 'REJECTED' || answer === 'UNAVAILABLE' ? <p className="muted">{c.appointment ? 'The visit stays booked. The patient is told and can choose to pay or cancel.' : 'The patient keeps their place in the queue.'}</p> : null}
           {answer === 'VERIFIED' ? (
             <TextField label={c.loa_required ? 'Approval (LOA) reference' : 'Approval (LOA) reference (optional)'} value={loa} maxLength={100} onChange={(e) => setLoa(e.target.value)}
               error={fieldError(write.error, 'loa_reference') ?? (missing && c.loa_required && !loa.trim() ? 'This HMO needs an LOA reference.' : undefined)} />

@@ -6,6 +6,7 @@ import { EMPTY_ORGANIZATION, HMO_TABS, organizationBody, OrganizationInputs, Tab
 import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, unwrap } from '@/lib/api';
 import { hmoMessage, VERIFICATION, type Hmo } from '@/lib/hmos';
+import { useDebounced } from '@/lib/useDebounced';
 import { useLoad } from '@/lib/useLoad';
 
 type Meta = { page: number; last_page: number; total: number };
@@ -18,15 +19,17 @@ export default function HmoDirectory() {
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
 
+  const term = useDebounced(q.trim());
+
   const { data, error, loading, reload } = useLoad(async () => {
     const result = await api.GET('/admin/hmos', { params: { query: {
       page, per_page: 25,
-      ...(q.trim() ? { q: q.trim() } : {}),
+      ...(term ? { q: term } : {}),
       ...(status ? { status: status as 'ACTIVE' } : {}),
       ...(verification ? { verification_status: verification as 'VERIFIED' } : {}),
     } } });
     return { rows: unwrap(result) as Hmo[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
-  }, [q.trim(), status, verification, page]);
+  }, [term, status, verification, page]);
 
   return (
     <>

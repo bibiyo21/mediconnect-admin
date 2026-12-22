@@ -18,5 +18,6 @@ export function saveDocument(blob: Blob, documentId: string): void {
   link.href = url;
   link.download = `accreditation-${documentId}.${EXTENSIONS[blob.type] ?? 'bin'}`;
   link.click();
-  URL.revokeObjectURL(url);
+  // Released later: some browsers cancel the download when the address goes away right after the click.
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }

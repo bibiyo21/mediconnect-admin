@@ -1,5 +1,5 @@
 import { ApiError } from '@/lib/api';
-import { coverageBody, hmoMessage, orNull, type CoverageCheck } from '@/lib/hmos';
+import { changedFields, coverageBody, hmoMessage, isRefusal, orNull, pickerOptions, type CoverageCheck } from '@/lib/hmos';
 import { describe, expect, it } from 'vitest';
 
 const visit = { appointment: { id: 'a1', reference_code: 'MC-1', starts_at: '2027-01-12T02:00:00Z' }, walk_in: null } as unknown as CoverageCheck;
@@ -31,5 +31,45 @@ describe('orNull', () => {
   it('turns blank into null', () => {
     expect(orNull('   ')).toBeNull();
     expect(orNull(' x ')).toBe('x');
+  });
+});
+
+describe('pickerOptions (M-1: a merge must go where the screen says)', () => {
+  const alpha = { id: 'a', name: 'Alpha Health' };
+  const beta = { id: 'b', name: 'Beta Health' };
+
+  it('keeps the chosen organization when a new search no longer finds it', () => {
+    expect(pickerOptions([beta], [], alpha, 'a')).toEqual([alpha, beta]);
+  });
+
+  it('adds nothing twice, drops it once the value is cleared, and never offers the excluded one', () => {
+    expect(pickerOptions([alpha], [], alpha, 'a')).toEqual([alpha]);
+    expect(pickerOptions([beta], [], alpha, '')).toEqual([beta]);
+    expect(pickerOptions([beta], [], alpha, 'a', 'a')).toEqual([beta]);
+  });
+});
+
+describe('isRefusal (M-2: still in progress is not "not changed")', () => {
+  const answer = (status: number, code: string) => new ApiError(status, { message: 'x', code });
+
+  it('is false while the first request is still running or the answer is lost', () => {
+    expect(isRefusal(answer(409, 'IDEMPOTENCY_IN_PROGRESS'))).toBe(false);
+    expect(isRefusal(answer(500, 'SERVER_ERROR'))).toBe(false);
+    expect(isRefusal(new TypeError('offline'))).toBe(false);
+  });
+
+  it('is true for a changed or missing record', () => {
+    expect(isRefusal(answer(409, 'INVALID_STATE_TRANSITION'))).toBe(true);
+    expect(isRefusal(answer(404, 'NOT_FOUND'))).toBe(true);
+  });
+
+  it('shows the sentence of a 409, not its field value', () => {
+    expect(hmoMessage(new ApiError(409, { message: 'Already decided.', code: 'CONFLICT', errors: { current_status: ['APPROVED_NEW'] } }))).toBe('Already decided.');
+  });
+});
+
+describe('changedFields (M-3: a save never puts back an old verification)', () => {
+  it('sends only what was edited', () => {
+    expect(changedFields({ copay_rule: null, verification_status: 'VERIFIED' }, { copay_rule: '10%', verification_status: 'VERIFIED' })).toEqual({ copay_rule: '10%' });
   });
 });

@@ -15,7 +15,7 @@ import { useLoad } from '@/lib/useLoad';
 export default function AccreditationReview() {
   const { id } = useParams<{ id: string }>();
   const { data: a, error, loading, reload } = useLoad(async () => unwrap(await api.GET('/admin/hmo-reviews/accreditations/{id}', { params: { path: { id } } })) as Accreditation, [id]);
-  const { data: clinic } = useLoad(async () => (a ? unwrap(await api.GET('/clinics/{clinicId}/management', { params: { path: { clinicId: a.clinic_id } } })) as ClinicDetail : null), [a?.clinic_id ?? null]);
+  const { data: clinic, error: clinicError, reload: reloadClinic } = useLoad(async () => (a ? unwrap(await api.GET('/clinics/{clinicId}/management', { params: { path: { clinicId: a.clinic_id } } })) as ClinicDetail : null), [a?.clinic_id ?? null]);
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [downloadError, setDownloadError] = useState<unknown>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -45,6 +45,7 @@ export default function AccreditationReview() {
       <p><Link href="/hmo-reviews">← HMO reviews</Link></p>
       <PageHeader title={`${a.hmo.name} accreditation`} description={clinic ? `${clinic.name}${location ? ` · ${location.name}` : ''}` : undefined} actions={<Badge tone={v?.tone}>{v?.label ?? a.verification_status}</Badge>} />
       {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
+      {clinicError ? <StateMessage state="error" message={`The clinic could not be read, so this cannot be verified yet. ${hmoMessage(clinicError)}`} onRetry={reloadClinic} /> : null}
       <Card title="Submitted details">
         <dl className="details">
           <dt>Reference</dt><dd>{a.accreditation_reference ?? '—'}</dd>
@@ -64,7 +65,7 @@ export default function AccreditationReview() {
           </ul>
         )}
       </Card>
-      <ReviewActions id={a.id} subject={`${a.hmo.name} accreditation`} canVerify={a.verification_status === 'PENDING'} canReject={a.verification_status === 'PENDING' || a.verification_status === 'VERIFIED'} reload={reload}
+      <ReviewActions id={a.id} subject={`${a.hmo.name} accreditation`} canVerify={a.verification_status === 'PENDING' && Boolean(clinic) && !clinicError} canReject={a.verification_status === 'PENDING' || a.verification_status === 'VERIFIED'} reload={reload}
         onDone={(verdict) => { setOutcome({ tone: 'success', text: verdict === 'verify' ? 'The accreditation was verified.' : 'The accreditation was rejected.' }); reload(); }}
         send={async (verdict, note, key) => {
           const request = { params: { path: { id: a.id } }, headers: { 'Idempotency-Key': key } };

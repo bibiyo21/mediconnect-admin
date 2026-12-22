@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { MergeForm, organizationBody, OrganizationInputs, useHmoWrite, WriteForm, type OrganizationFields, type Outcome } from '@/components/hmo';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, fieldError, unwrap } from '@/lib/api';
-import { hmoMessage, orNull, VERIFICATION, type Hmo, type Plan } from '@/lib/hmos';
+import { changedFields, hmoMessage, orNull, VERIFICATION, type Hmo, type Plan } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
 
 type Done = (message: string) => void;
@@ -51,18 +51,26 @@ export default function HmoPage() {
 
 function Details({ hmo, onDone, reload }: { hmo: Hmo; onDone: Done; reload: () => void }) {
   const write = useHmoWrite();
-  const [form, setForm] = useState<OrganizationFields>({
-    canonical_name: hmo.canonical_name, legal_name: hmo.legal_name ?? '', organization_type: hmo.organization_type, regulatory_status: hmo.regulatory_status,
-    ic_license_number: hmo.ic_license_number ?? '', source_reference: hmo.source_reference ?? '', source_date: hmo.source_date ?? '',
-  });
-  const [verification, setVerification] = useState(hmo.verification_status);
-  const [status, setStatus] = useState(hmo.status);
-  const save = () => void write.send(`update:${hmo.id}`, {
-    ...organizationBody(form),
-    ...(verification === hmo.verification_status ? {} : { verification_status: verification as 'VERIFIED' }),
-    ...(status === hmo.status ? {} : { status: status as 'ACTIVE' }),
-  }, async (key, body) => unwrap(await api.PATCH('/admin/hmos/{id}', { params: { path: { id: hmo.id } }, headers: { 'Idempotency-Key': key }, body })),
-  { onDone: () => onDone('Organization saved.'), onRefused: reload });
+  const [opened] = useState(() => ({
+    form: {
+      canonical_name: hmo.canonical_name, legal_name: hmo.legal_name ?? '', organization_type: hmo.organization_type, regulatory_status: hmo.regulatory_status,
+      ic_license_number: hmo.ic_license_number ?? '', source_reference: hmo.source_reference ?? '', source_date: hmo.source_date ?? '',
+    } as OrganizationFields,
+    verification: hmo.verification_status,
+    status: hmo.status,
+  }));
+  const [form, setForm] = useState<OrganizationFields>(opened.form);
+  const [verification, setVerification] = useState(opened.verification);
+  const [status, setStatus] = useState(opened.status);
+  const save = () => {
+    const body = changedFields(
+      { ...organizationBody(opened.form), verification_status: opened.verification as 'VERIFIED', status: opened.status as 'ACTIVE' },
+      { ...organizationBody(form), verification_status: verification as 'VERIFIED', status: status as 'ACTIVE' },
+    );
+    if (Object.keys(body).length === 0 && !write.pending) return onDone('Nothing was changed.');
+    void write.send(`update:${hmo.id}`, body, async (key, b) => unwrap(await api.PATCH('/admin/hmos/{id}', { params: { path: { id: hmo.id } }, headers: { 'Idempotency-Key': key }, body: b })),
+      { onDone: () => onDone('Organization saved.'), onRefused: reload });
+  };
 
   return (
     <Card title="Details">
@@ -138,26 +146,32 @@ function Plans({ hmoId }: { hmoId: string }) {
 
 function PlanForm({ hmoId, plan, onSaved, onCancel }: { hmoId: string; plan?: Plan; onSaved: (m: string) => void; onCancel: (unknown: boolean) => void }) {
   const write = useHmoWrite();
-  const [f, setF] = useState({
+  const [opened] = useState(() => ({
     plan_name: plan?.name ?? '', plan_code: plan?.code ?? '', plan_category: plan?.category ?? '', coverage_type: plan?.coverage_type ?? '',
     effective_from: plan?.effective_from ?? '', effective_until: plan?.effective_until ?? '', consultation_limit: plan?.consultation_limit?.toString() ?? '',
     copay_rule: plan?.copay_rule ?? '', loa_required: plan?.loa_required === true ? 'true' : plan?.loa_required === false ? 'false' : '',
     eligibility_notes: plan?.eligibility_notes ?? '', verification_status: plan?.verification_status ?? 'UNVERIFIED', source_reference: '',
-  });
+  }));
+  const [f, setF] = useState(opened);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const err = (k: keyof typeof f) => fieldError(write.error, k);
 
-  const submit = () => {
-    const body = {
+  const toBody = (f: typeof opened) => ({
       plan_name: f.plan_name.trim(), plan_code: orNull(f.plan_code), plan_category: (f.plan_category || null) as 'CORPORATE' | null, coverage_type: orNull(f.coverage_type),
       effective_from: orNull(f.effective_from), effective_until: orNull(f.effective_until), consultation_limit: f.consultation_limit === '' ? null : Number(f.consultation_limit),
       copay_rule: orNull(f.copay_rule), loa_required: f.loa_required === '' ? null : f.loa_required === 'true', eligibility_notes: orNull(f.eligibility_notes),
       verification_status: f.verification_status as 'VERIFIED', ...(f.source_reference.trim() ? { source_reference: f.source_reference.trim() } : {}),
-    };
-    void write.send(`plan:${plan?.id ?? 'new'}`, body, async (key, b) => unwrap(plan
+  });
+
+  const submit = () => {
+    // A new plan sends everything; an edit sends only what was changed here.
+    const full = toBody(f);
+    const body = plan ? changedFields(toBody(opened), full) : full;
+    if (Object.keys(body).length === 0 && !write.pending) return onSaved('Nothing was changed.');
+    void write.send(`plan:${plan?.id ?? 'new'}`, body as typeof full, async (key, b) => unwrap(plan
       ? await api.PATCH('/admin/hmos/{id}/plans/{planId}', { params: { path: { id: hmoId, planId: plan.id } }, headers: { 'Idempotency-Key': key }, body: b })
       : await api.POST('/admin/hmos/{id}/plans', { params: { path: { id: hmoId } }, headers: { 'Idempotency-Key': key }, body: b })),
-    { onDone: () => onSaved(`Saved the plan ${body.plan_name}.`) });
+    { onDone: () => onSaved(`Saved the plan ${full.plan_name}.`) });
   };
 
   return (
@@ -190,6 +204,7 @@ function Benefits({ hmoId, plan, onChanged }: { hmoId: string; plan: Plan; onCha
   const add = useHmoWrite();
   const remove = useHmoWrite();
   const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [f, setF] = useState({ benefit_type: '', description: '', source_reference: '' });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
 
@@ -201,10 +216,17 @@ function Benefits({ hmoId, plan, onChanged }: { hmoId: string; plan: Plan; onCha
         {plan.benefits.map((b) => (
           <li key={b.id}>
             <span>{b.benefit_type}: {b.description}</span>
-            <Button variant="ghost" loading={remove.busy} aria-label={`Remove benefit ${b.benefit_type} from ${plan.name}`}
-              onClick={() => void remove.send(`remove:${b.id}`, null, async () =>
-                unwrap(await api.DELETE('/admin/hmos/{id}/plans/{planId}/benefits/{benefitId}', { params: { path: { id: hmoId, planId: plan.id, benefitId: b.id } } })),
-              { onDone: onChanged, onRefused: onChanged })}>Remove</Button>
+            {confirming === b.id ? (
+              <span className="row-actions">
+                <Button variant="danger" loading={remove.busy} aria-label={`Confirm removing benefit ${b.benefit_type} from ${plan.name}`}
+                  onClick={() => void remove.send(`remove:${b.id}`, null, async () =>
+                    unwrap(await api.DELETE('/admin/hmos/{id}/plans/{planId}/benefits/{benefitId}', { params: { path: { id: hmoId, planId: plan.id, benefitId: b.id } } })),
+                  { onDone: () => { setConfirming(null); onChanged(); }, onRefused: onChanged })}>Confirm removal</Button>
+                <Button variant="secondary" disabled={remove.busy} onClick={() => setConfirming(null)}>Keep</Button>
+              </span>
+            ) : (
+              <Button variant="ghost" aria-label={`Remove benefit ${b.benefit_type} from ${plan.name}`} onClick={() => setConfirming(b.id)}>Remove</Button>
+            )}
           </li>
         ))}
       </ul>

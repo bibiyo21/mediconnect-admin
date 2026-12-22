@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { HmoPicker, useHmoWrite, WriteForm, type Outcome } from '@/components/hmo';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
-import { api, fieldError, unwrap } from '@/lib/api';
+import { api, ApiError, fieldError, unwrap } from '@/lib/api';
 import type { ClinicDetail } from '@/lib/clinics';
 import { DOCUMENT_TYPES, SCAN } from '@/lib/hmo-documents';
 import { hmoMessage, orNull, VERIFICATION, type Accreditation } from '@/lib/hmos';
@@ -61,7 +61,7 @@ function LocationAccreditations({ clinicId, locationId }: { clinicId: string; lo
     <>
       {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
       {loading && !data ? <StateMessage state="loading" message="Loading accreditations" /> : null}
-      {error ? <StateMessage state="error" message={hmoMessage(error)} onRetry={reload} /> : null}
+      {error ? <StateMessage state="error" message={error instanceof ApiError && error.status === 403 ? 'You are not assigned to this location. Choose another location.' : hmoMessage(error)} onRetry={reload} /> : null}
       {!error && data && data.length === 0 ? <StateMessage state="empty" message="No accreditations submitted for this location." /> : null}
       {!error ? data?.map((a) => <Item key={a.id} path={path} item={a} reload={reload} onDone={(text, tone = 'success') => { setOutcome({ tone, text }); reload(); }} />) : null}
       {error ? null : (

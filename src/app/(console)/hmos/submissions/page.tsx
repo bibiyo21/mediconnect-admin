@@ -79,7 +79,7 @@ function Decision({ submission: s, action, candidates, onDone, reload, onCancel 
   const needsNote = action === 'reject' || action === 'request-info';
 
   const submit = () => {
-    if ((action === 'resolve' && !hmoId) || (needsNote && !note.trim())) return setMissing(true);
+    if ((action === 'resolve' && !hmoId) || (needsNote && note.trim().length < 3)) return setMissing(true);
     setMissing(false);
     const request = (key: string) => ({ params: { path: { id: s.id } }, headers: { 'Idempotency-Key': key } });
     const opts = { onRefused: reload };
@@ -105,7 +105,7 @@ function Decision({ submission: s, action, candidates, onDone, reload, onCancel 
       ) : null}
       {action === 'approve' ? <OrganizationInputs value={form} onChange={setForm} error={write.error} /> : null}
       <TextField label={needsNote ? 'Note' : 'Note (optional)'} hint="Internal. No patient details." value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)}
-        error={fieldError(write.error, 'note') ?? (missing && needsNote && !note.trim() ? 'Write a note.' : undefined)} />
+        error={fieldError(write.error, 'note') ?? (missing && needsNote && note.trim().length < 3 ? 'Write a note of at least 3 characters.' : undefined)} />
     </WriteForm>
   );
 }

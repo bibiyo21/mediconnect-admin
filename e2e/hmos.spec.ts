@@ -91,9 +91,95 @@ test('coverage answer sends the visit time; a moved visit is refused and the lis
   await clean(page);
   await form.getByRole('button', { name: 'Record answer' }).click();
 
-  await expect(page.getByText('This visit was moved')).toBeVisible();
+  await expect(page.getByText('was not changed: This visit was moved')).toBeVisible();
   expect(sent).toHaveLength(1);
   expect(sent[0].method()).toBe('PATCH');
   expect(sent[0].postDataJSON()).toEqual({ status: 'REJECTED', expected_starts_at: check.appointment.starts_at, loa_reference: null, notes: null });
   expect(sent[0].headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+});
+
+test('merge goes to the organization shown, even after another search (step-up, reason, same key on retry)', async ({ page }) => {
+  await mockHmo(page);
+  await page.route(/\/api\/v1\/hmos(\?.*)?$/, (r) => r.fulfill(ok(new URL(r.request().url()).searchParams.get('q') ? [] : [{ id: OTHER, name: 'Alpha Health' }])));
+  const sent: Request[] = [];
+  await page.route(/\/api\/v1\/admin\/hmos\/[0-9a-f-]+\/merge$/, (r) => {
+    sent.push(r.request());
+    if (sent.length === 1) return r.fulfill(json(401, { success: false, message: 'Confirm it is you.', errors: {}, code: 'STEP_UP_REQUIRED', request_id: null }));
+    if (sent.length === 2) return r.fulfill(json(409, { success: false, message: 'Still being processed.', errors: {}, code: 'IDEMPOTENCY_IN_PROGRESS', request_id: null }));
+    return r.fulfill(ok(hmo));
+  });
+  await page.goto(`/hmos/${HMO}`);
+  await page.getByRole('button', { name: 'Merge into another organization' }).click({ timeout: 60_000 });
+  const form = page.getByRole('form', { name: 'Merge Example Health' });
+  await form.getByLabel('Merge into', { exact: true }).selectOption(OTHER);
+  await form.getByLabel('Search by name (Merge into)').fill('beta');
+  await expect(form.getByLabel('Merge into', { exact: true })).toHaveValue(OTHER);
+  await expect(form).toContainText('moves into Alpha Health');
+
+  await form.getByLabel('Reason').fill('dup');
+  await form.getByRole('button', { name: 'Merge organizations' }).click();
+  await expect(form).toContainText('at least 10 characters');
+  expect(sent).toHaveLength(0);
+
+  await form.getByLabel('Reason').fill('Same company, listed twice');
+  await form.getByRole('button', { name: 'Merge organizations' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox').fill('123456');
+  await dialog.getByRole('button', { name: 'Verify' }).click();
+  await form.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('The organizations were merged.')).toBeVisible();
+
+  expect(sent).toHaveLength(3);
+  for (const request of sent) expect(request.postDataJSON()).toEqual({ destination_hmo_id: OTHER, reason: 'Same company, listed twice' });
+  expect(new Set(sent.map((r) => r.headers()['idempotency-key'])).size).toBe(1);
+});
+
+test('a coverage answer still in progress is not reported as refused', async ({ page }) => {
+  await mockHmo(page, ['CLINIC_STAFF']);
+  await page.route(/\/api\/v1\/hmos\/coverage-checks\/[0-9a-f-]+$/, (r) =>
+    r.fulfill(json(409, { success: false, message: 'Still being processed.', errors: {}, code: 'IDEMPOTENCY_IN_PROGRESS', request_id: null })));
+  await page.goto('/coverage-checks');
+  await page.getByRole('button', { name: 'Record answer for Visit MC-TEST-1' }).click({ timeout: 60_000 });
+  const form = page.getByRole('form', { name: 'Answer for Visit MC-TEST-1' });
+  await form.getByLabel('What the HMO said').selectOption('REJECTED');
+  await form.getByRole('button', { name: 'Record answer' }).click();
+  await expect(form).toContainText('We do not know if this went through');
+  await expect(page.getByText('was not changed')).toHaveCount(0);
+});
+
+test('editing a plan sends only the edited field', async ({ page }) => {
+  await mockHmo(page);
+  const plan = {
+    id: 'p1', name: 'Gold', code: null, category: null, coverage_type: null, effective_from: null, effective_until: null, consultation_limit: null, copay_rule: null,
+    loa_required: null, eligibility_notes: null, verification_status: 'VERIFIED', source_reference: 'Synthetic list', benefits: [],
+  };
+  await page.route(/\/api\/v1\/admin\/hmos\/[0-9a-f-]+\/plans$/, (r) => r.fulfill(ok([plan])));
+  const sent: Request[] = [];
+  await page.route(/\/api\/v1\/admin\/hmos\/[0-9a-f-]+\/plans\/p1$/, (r) => { sent.push(r.request()); return r.fulfill(ok(plan)); });
+  await page.goto(`/hmos/${HMO}`);
+  await page.getByRole('button', { name: 'Edit plan Gold' }).click({ timeout: 60_000 });
+  const form = page.getByRole('form', { name: 'Edit plan Gold' });
+  await form.getByLabel('Co-pay rule (optional)').fill('10 percent');
+  await form.getByRole('button', { name: 'Save plan' }).click();
+  await expect(page.getByText('Saved the plan Gold.')).toBeVisible();
+  expect(sent[0].postDataJSON()).toEqual({ copay_rule: '10 percent' });
+});
+
+test('rejecting needs a reason; a clean document downloads', async ({ page }) => {
+  await mockHmo(page);
+  await page.route(/\/documents\/doc1\/file$/, (r) => r.fulfill({ status: 200, contentType: 'application/pdf', body: '%PDF-1.4' }));
+  await page.goto(`/hmo-reviews/accreditations/${ACC}`);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download document 1' }).click({ timeout: 60_000 });
+  expect((await download).suggestedFilename()).toBe('accreditation-doc1.pdf');
+  await page.getByRole('button', { name: 'Reject Example Health accreditation' }).click();
+  await page.getByRole('button', { name: 'Confirm rejection' }).click();
+  await expect(page.getByText('Give a reason of at least 3 characters.')).toBeVisible();
+});
+
+test('clinic staff see no HMO directory or review links', async ({ page }) => {
+  await mockHmo(page, ['CLINIC_STAFF']);
+  await page.goto('/coverage-checks');
+  await expect(page.getByRole('heading', { level: 1, name: 'Coverage checks' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('a[href="/hmos"], a[href="/hmo-reviews"]')).toHaveCount(0);
 });

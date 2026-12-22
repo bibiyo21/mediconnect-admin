@@ -5,7 +5,8 @@ import { usePathname } from 'next/navigation';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Button, Notice, SelectField, TextField } from '@/components/ui';
 import { api, fieldError, unwrap } from '@/lib/api';
-import { hmoMessage, ORGANIZATION_TYPES, orNull, REGULATORY, type OrganizationForm, type Ref, type Tone } from '@/lib/hmos';
+import { hmoMessage, isRefusal, ORGANIZATION_TYPES, orNull, pickerOptions, REGULATORY, type OrganizationForm, type Ref, type Tone } from '@/lib/hmos';
+import { useDebounced } from '@/lib/useDebounced';
 import { useLoad } from '@/lib/useLoad';
 import { useGuardedWrite } from '@/lib/useGuardedWrite';
 
@@ -28,8 +29,7 @@ export function useHmoWrite() {
     if (result.ok) return onDone(result.value);
     if (result.skipped) return;
     setError(result.error);
-    const status = (result.error as { status?: number }).status;
-    if (status === 404 || status === 409) onRefused?.(result.error);
+    if (isRefusal(result.error)) onRefused?.(result.error);
   }
 
   return { send, busy, pending: Boolean(pending), error, discard, reset: () => { setError(null); discard(); } };
@@ -76,22 +76,29 @@ export function WriteForm({ write, label, submitLabel, danger = false, onSubmit,
 export function HmoPicker({ label, value, onChange, error, suggestions = [], exclude }: {
   label: string;
   value: string;
-  onChange: (id: string) => void;
+  onChange: (id: string, name: string) => void;
   error?: string;
   suggestions?: Ref[];
   exclude?: string;
 }) {
   const [q, setQ] = useState('');
+  const [chosen, setChosen] = useState<Ref | null>(null);
+  const term = useDebounced(q.trim());
   const { data, error: loadError, loading } = useLoad(
-    async () => (unwrap(await api.GET('/hmos', { params: { query: { per_page: 50, ...(q.trim() ? { q: q.trim() } : {}) } } })) as unknown as Ref[]),
-    [q.trim()],
+    async () => (unwrap(await api.GET('/hmos', { params: { query: { per_page: 50, ...(term ? { q: term } : {}) } } })) as unknown as Ref[]),
+    [term],
   );
-  const options = [...suggestions, ...(data ?? []).filter((h) => !suggestions.some((s) => s.id === h.id))].filter((h) => h.id !== exclude);
+  const options = pickerOptions(data ?? [], suggestions, chosen, value, exclude);
+  const choose = (id: string) => {
+    const option = options.find((h) => h.id === id) ?? null;
+    setChosen(option);
+    onChange(id, option?.name ?? '');
+  };
   return (
     <div className="filters">
       <TextField label={`Search by name (${label})`} value={q} maxLength={100} onChange={(e) => setQ(e.target.value)} />
       <div className="field">
-        <SelectField label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+        <SelectField label={label} value={value} onChange={(e) => choose(e.target.value)}>
           <option value="">{loading && !data ? 'Loading…' : options.length === 0 ? 'No verified organization found' : 'Choose an organization'}</option>
           {options.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
         </SelectField>
@@ -143,26 +150,26 @@ export function OrganizationInputs({ value, onChange, error }: { value: Organiza
 export function MergeForm({ source, destination, onMerged, onCancel }: { source: Ref; destination: Ref | null; onMerged: () => void; onCancel: (unknown: boolean) => void }) {
   const write = useHmoWrite();
   const [reason, setReason] = useState('');
-  const [picked, setPicked] = useState('');
+  const [picked, setPicked] = useState<Ref | null>(null);
   const [missing, setMissing] = useState(false);
-  const target = destination?.id ?? picked;
+  const into = destination ?? picked;
 
   const submit = () => {
-    if (!target || reason.trim().length < 3) return setMissing(true);
+    if (!into || reason.trim().length < 10) return setMissing(true);
     setMissing(false);
-    void write.send(`merge:${source.id}`, { destination_hmo_id: target, reason: reason.trim() }, async (key, body) =>
+    void write.send(`merge:${source.id}`, { destination_hmo_id: into.id, reason: reason.trim() }, async (key, body) =>
       unwrap(await api.POST('/admin/hmos/{id}/merge', { params: { path: { id: source.id } }, headers: { 'Idempotency-Key': key }, body })), { onDone: onMerged });
   };
 
   return (
     <WriteForm write={write} label={`Merge ${source.name}`} submitLabel="Merge organizations" danger onSubmit={submit} onCancel={onCancel}>
       <p>
-        <strong>{source.name}</strong> moves into {destination ? <strong>{destination.name}</strong> : 'the organization you choose'}. Its names, plans, patient cards,
+        <strong>{source.name}</strong> moves into {into ? <strong>{into.name}</strong> : 'the organization you choose'}. Its names, plans, patient cards,
         acceptances and accreditations move across. This cannot be undone here.
       </p>
-      {destination ? null : <HmoPicker label="Merge into" value={picked} onChange={setPicked} exclude={source.id} error={fieldError(write.error, 'destination_hmo_id') ?? (missing && !picked ? 'Choose an organization.' : undefined)} />}
-      <TextField label="Reason" hint="Kept in the audit log." value={reason} maxLength={500} required onChange={(e) => setReason(e.target.value)}
-        error={fieldError(write.error, 'reason') ?? (missing && reason.trim().length < 3 ? 'Give a reason.' : undefined)} />
+      {destination ? null : <HmoPicker label="Merge into" value={picked?.id ?? ''} onChange={(id, name) => setPicked(id ? { id, name } : null)} exclude={source.id} error={fieldError(write.error, 'destination_hmo_id') ?? (missing && !picked ? 'Choose an organization.' : undefined)} />}
+      <TextField label="Reason" hint="Kept in the audit log. At least 10 characters." value={reason} maxLength={1000} required onChange={(e) => setReason(e.target.value)}
+        error={fieldError(write.error, 'reason') ?? (missing && reason.trim().length < 10 ? 'Give a reason of at least 10 characters.' : undefined)} />
     </WriteForm>
   );
 }

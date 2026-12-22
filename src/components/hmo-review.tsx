@@ -34,15 +34,15 @@ export function ReviewActions({ id, subject, canVerify, canReject, send, onDone,
     );
   }
   const submit = () => {
-    if (verdict === 'reject' && !note.trim()) return setMissing(true);
+    if (verdict === 'reject' && note.trim().length < 3) return setMissing(true);
     setMissing(false);
-    void write.send(`${verdict}:${id}`, orNull(note), (key, body) => send(verdict, body, key), { onDone: () => { setVerdict(null); onDone(verdict); }, onRefused: reload });
+    void write.send(`${verdict}:${id}`, orNull(note), (key, body) => send(verdict, body, key), { onDone: () => { setVerdict(null); setNote(''); onDone(verdict); }, onRefused: reload });
   };
   return (
     <WriteForm write={write} label={`${verdict === 'verify' ? 'Verify' : 'Reject'} ${subject}`} submitLabel={verdict === 'verify' ? 'Confirm verification' : 'Confirm rejection'}
       danger={verdict === 'reject'} onSubmit={submit} onCancel={(unknown) => { setVerdict(null); setNote(''); if (unknown) reload(); }}>
       <TextField label={verdict === 'reject' ? 'Reason for rejecting' : 'Note (optional)'} hint="The submitter may see this. No patient details." value={note} maxLength={500}
-        onChange={(e) => setNote(e.target.value)} error={fieldError(write.error, 'note') ?? (missing && !note.trim() ? 'Give a reason.' : undefined)} />
+        onChange={(e) => setNote(e.target.value)} error={fieldError(write.error, 'note') ?? (missing && note.trim().length < 3 ? 'Give a reason of at least 3 characters.' : undefined)} />
     </WriteForm>
   );
 }
