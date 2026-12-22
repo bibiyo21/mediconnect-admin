@@ -14,6 +14,9 @@ const NAV = [
   { href: '/appointments', label: 'Appointments', roles: ['CLINIC_MANAGER', 'CLINIC_STAFF'] },
   { href: '/doctors', label: 'Doctors', roles: ['SUPER_ADMIN', 'MEDICAL_ADMIN'] },
   { href: '/specialties', label: 'Specialties', roles: ['SUPER_ADMIN', 'MEDICAL_ADMIN'] },
+  { href: '/coverage-checks', label: 'Coverage checks', roles: ['CLINIC_MANAGER', 'CLINIC_STAFF'] }, // hmos.verify_coverage
+  { href: '/hmos', label: 'HMOs', roles: ['SUPER_ADMIN', 'ADMIN'] }, // hmos.verify, review_duplicates, merge
+  { href: '/hmo-reviews', label: 'HMO reviews', roles: ['SUPER_ADMIN', 'ADMIN'] },
   { href: '/refunds', label: 'Refunds', roles: ['SUPER_ADMIN', 'FINANCE_OFFICER'] }, // refunds.approve
   { href: '/payouts', label: 'Payouts', roles: ['SUPER_ADMIN', 'ADMIN', 'FINANCE_OFFICER'] }, // payouts.view (global); changes are FINANCE_OFFICER only (owner, 2026-12-09)
   // reports.view (config/rbac.php): platform roles, plus clinic managers for their own clinics. Doctors cannot enter the console.

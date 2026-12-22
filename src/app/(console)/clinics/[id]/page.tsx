@@ -7,6 +7,7 @@ import { DoctorSchedules } from '@/components/schedules';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, fieldError, formatDateTime, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import { DAYS, hoursSummary, type ClinicDetail, type ClinicLocation } from '@/lib/clinics';
+import { hasRole, useSession } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 
 type Hour = { day_of_week: number; opens_at: string; closes_at: string };
@@ -16,6 +17,7 @@ export default function ClinicPage() {
   const { data, error, loading, reload } = useLoad(async () => unwrap(await api.GET('/clinics/{clinicId}/management', { params: { path: { clinicId: id } } })) as ClinicDetail, [id]);
   const [clinic, setClinic] = useState<ClinicDetail | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { account } = useSession();
   const shown = clinic ?? data;
 
   if (loading && !data) return <StateMessage state="loading" message="Loading clinic" />;
@@ -35,6 +37,8 @@ export default function ClinicPage() {
       {!can.update && !can.manage_hours && !can.manage_staff && !can.manage_doctors ? <Notice>You can view this clinic. Changes are made by its managers.</Notice> : null}
 
       <ClinicDetails clinic={shown} onDone={done} />
+      {/* hmos.manage_accreditation: managers of this clinic and platform admins. */}
+      {hasRole(account, 'CLINIC_MANAGER', 'ADMIN', 'SUPER_ADMIN') ? <p><Link href={`/clinics/${shown.id}/accreditations`}>HMO accreditation</Link></p> : null}
       {shown.locations.length === 0 ? <StateMessage state="empty" message="This clinic has no locations yet." /> : null}
       {shown.locations.map((l) => <LocationCard key={l.id} clinic={shown} location={l} onDone={done} />)}
       {can.update ? <NewLocation clinicId={shown.id} onDone={done} /> : null}
