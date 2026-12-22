@@ -108,6 +108,8 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     return true;
   };
 
+  // Every console page asks for the unread count; e2e/notifications.spec.ts puts its own inbox over this.
+  await page.route(/\/api\/v1\/notifications(\?.*)?$/, (r) => r.fulfill(ok([], { next_cursor: null, unread_count: 0 })));
   await page.route('**/sanctum/csrf-cookie', (r) => r.fulfill({ status: 204 }));
   await page.route('**/api/v1/auth/me', (r) =>
     state === 'signedIn' ? r.fulfill(ok(me)) : state === 'mfaSetup' ? r.fulfill(fail(401, 'MFA_REQUIRED', 'Set up two-step verification.')) : r.fulfill(fail(401, 'UNAUTHENTICATED', 'Unauthenticated.')),

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 import { VIEW_ROLES } from '@/lib/clinic-payments';
 import { CONSOLE_ROLES, hasRole, useSession } from '@/lib/session';
+import { UnreadContext, useUnreadCount } from './unread';
 import { SessionUnavailable } from './SessionUnavailable';
 import { StepUpProvider } from './StepUp';
 import { Button, StateMessage } from './ui';
@@ -68,10 +69,12 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const items = NAV.filter((n) => hasRole(account, ...n.roles));
+  // Everyone who can use the console has an inbox of their own.
+  const items = [...NAV.filter((n) => hasRole(account, ...n.roles)), { href: '/notifications', label: 'Notifications' }];
   return (
     // Keyed by account: another account taking over the session never inherits this one's loaded data.
     <StepUpProvider key={account.id}>
+      <SignedIn pathname={pathname}>{(unread) => (
       <div className="console">
         <header className="console__header">
           <span className="console__brand">
@@ -85,6 +88,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
               return (
                 <Link key={n.href} href={n.href} aria-current={current ? 'page' : undefined} className={current ? 'nav-link nav-link--current' : 'nav-link'}>
                   {n.label}
+                  {n.href === '/notifications' && unread ? ` (${unread} unread)` : ''}
                 </Link>
               );
             })}
@@ -99,6 +103,13 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           {children}
         </main>
       </div>
+      )}</SignedIn>
     </StepUpProvider>
   );
+}
+
+/** Mounted inside the per-account key, so the count is never carried over to another account. */
+function SignedIn({ pathname, children }: { pathname: string; children: (unread: number | null) => ReactNode }) {
+  const unread = useUnreadCount(pathname);
+  return <UnreadContext.Provider value={unread}>{children(unread.count)}</UnreadContext.Provider>;
 }
