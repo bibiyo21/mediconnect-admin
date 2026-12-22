@@ -6,6 +6,7 @@ import { useEffect, type ReactNode } from 'react';
 import { CONSOLE_ROLES, hasRole, useSession } from '@/lib/session';
 import { StepUpProvider } from './StepUp';
 import { Button, StateMessage } from './ui';
+import { useLeave } from './useLeave';
 
 const NAV = [
   { href: '/', label: 'Overview', roles: ['SUPER_ADMIN', 'ADMIN', 'MEDICAL_ADMIN', 'SUPPORT_AGENT'] },
@@ -28,7 +29,8 @@ const NAV = [
 
 /** Signed-in console frame. Navigation hides what a role cannot use; the API enforces it regardless. */
 export function ConsoleShell({ children }: { children: ReactNode }) {
-  const { status, account, signOut } = useSession();
+  const { status, account } = useSession();
+  const { leave, leaving, leaveError } = useLeave();
   const router = useRouter();
   const pathname = usePathname();
 
@@ -46,7 +48,8 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
       <main id="content" className="centered stack">
         <h1>No access</h1>
         <p>This account does not have a role that can use the MediConnect console.</p>
-        <Button variant="secondary" onClick={() => void signOut()}>Sign out</Button>
+        <Button variant="secondary" loading={leaving} onClick={() => void leave()}>Sign out</Button>
+        {leaveError}
       </main>
     );
   }
@@ -73,10 +76,13 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           </nav>
           <div className="console__account">
             <span className="muted" title={account.roles.join(', ')}>{account.email ?? account.mobile_masked}</span>
-            <Button variant="ghost" onClick={() => void signOut()}>Sign out</Button>
+            <Button variant="ghost" loading={leaving} onClick={() => void leave()}>Sign out</Button>
           </div>
         </header>
-        <main id="content" className="console__main">{children}</main>
+        <main id="content" className="console__main">
+          {leaveError}
+          {children}
+        </main>
       </div>
     </StepUpProvider>
   );

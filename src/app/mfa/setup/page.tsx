@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Notice, StateMessage, TextField } from '@/components/ui';
 import { api, prepareWrites, unwrap, userMessage } from '@/lib/api';
+import { useLeave } from '@/components/useLeave';
 import { useSession } from '@/lib/session';
 
 /**
@@ -13,7 +14,8 @@ import { useSession } from '@/lib/session';
  */
 export default function MfaSetup() {
   const router = useRouter();
-  const { status, refresh, signOut } = useSession();
+  const { status, refresh } = useSession();
+  const { leave, leaving, leaveError } = useLeave();
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
@@ -88,7 +90,8 @@ export default function MfaSetup() {
             <Button type="submit" loading={busy}>Confirm</Button>
           </>
         ) : null}
-        <Button type="button" variant="ghost" onClick={() => void signOut()}>Sign out</Button>
+        {leaveError}
+        <Button type="button" variant="ghost" loading={leaving} onClick={() => void leave()}>Sign out</Button>
       </form>
     </main>
   );

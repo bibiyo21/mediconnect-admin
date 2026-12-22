@@ -14,6 +14,27 @@ export function prepareWrites(): Promise<void> {
 }
 
 export { ApiError, newIdempotencyKey, unwrap };
+
+async function logout(): Promise<void> {
+  await prepareWrites();
+  unwrap(await api.POST('/auth/logout'));
+}
+
+/**
+ * Ends the server session. Resolves only when the server says it is over (success, or 401: there was none).
+ * The session cookie is HttpOnly, so on any other outcome the person is still signed in and this throws.
+ * 419 (stale CSRF token) is retried once with a fresh token.
+ */
+export async function endSession(): Promise<void> {
+  try {
+    await logout().catch((error) => {
+      if (error instanceof ApiError && error.status === 419) return logout();
+      throw error;
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 401)) throw error;
+  }
+}
 export type Account = components['schemas']['AccountResource'];
 export type AdminUser = components['schemas']['AdminUserResource'];
 

@@ -6,7 +6,7 @@
  * to set up) or 401 (signed out).
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, prepareWrites, unwrap, type Account } from './api';
+import { api, ApiError, endSession, unwrap, type Account } from './api';
 
 const CHECK_TIMEOUT_MS = 10_000;
 
@@ -21,6 +21,7 @@ interface SessionValue {
   /** The last check got no usable answer (network, server error or time limit), so "signed out" is an assumption. */
   checkFailed: boolean;
   refresh: () => Promise<void>;
+  /** Throws when the server could not end the session; the person is then still signed in. */
   signOut: () => Promise<void>;
 }
 
@@ -56,13 +57,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    try {
-      await prepareWrites();
-      await api.POST('/auth/logout');
-    } finally {
-      setAccount(null);
-      setStatus('signedOut');
-    }
+    await endSession();
+    setAccount(null);
+    setStatus('signedOut');
   }, []);
 
   // One check per page load, even when React runs the effect twice (development).
