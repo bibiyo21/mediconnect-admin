@@ -5,7 +5,7 @@
  * GET /auth/me answers 200 (signed in), 401 MFA_REQUIRED (signed in, MFA still
  * to set up) or 401 (signed out).
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, prepareWrites, unwrap, type Account } from './api';
 
 type Status = 'loading' | 'signedOut' | 'mfaSetupRequired' | 'signedIn';
@@ -53,9 +53,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // One check per page load, even when React runs the effect twice (development).
+  const checked = useRef(false);
   useEffect(() => {
+    if (checked.current) return;
+    checked.current = true;
     // Initial session check against the server; state updates happen after the request resolves.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
 

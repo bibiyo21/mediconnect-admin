@@ -261,3 +261,21 @@ test('a medical admin turns a zero-result query into a synonym', async ({ page }
   await expect(page.getByText('Synonym added for "kardyolohista".', { exact: false })).toBeVisible();
   await expect(page.getByText('Nothing waiting.', { exact: false })).toBeVisible();
 });
+
+test('sign-in waits for the first session check, so its late answer cannot replace the CSRF session (D-2)', async ({ page }) => {
+  await mockApi(page, { roles: ['ADMIN'] });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let checks = 0;
+  await page.route(/\/api\/v1\/auth\/me$/, async (route) => {
+    checks++;
+    await held;
+    await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ success: false, code: 'UNAUTHENTICATED', message: 'Unauthenticated.', errors: {} }) });
+  });
+  await page.goto('/sign-in');
+  const button = page.getByRole('button', { name: 'Sign in' });
+  await expect(button).toBeDisabled();
+  release();
+  await expect(button).toBeEnabled();
+  expect(checks).toBe(1);
+});

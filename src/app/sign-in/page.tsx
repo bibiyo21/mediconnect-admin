@@ -51,7 +51,8 @@ export default function SignIn() {
         {error && !fieldError(error, 'identifier') && !fieldError(error, 'password') ? <Notice tone="error">{userMessage(error)}</Notice> : null}
         <TextField label="Email or mobile number" autoComplete="username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} error={fieldError(error, 'identifier')} required />
         <TextField label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} error={fieldError(error, 'password')} required />
-        <Button type="submit" loading={busy}>Sign in</Button>
+        {/* A session check still in flight would replace the session the CSRF token belongs to (419), so sign-in waits for it. */}
+        <Button type="submit" loading={busy || status === 'loading'}>Sign in</Button>
       </form>
     </main>
   );
