@@ -151,7 +151,6 @@ test.describe('content', () => {
     await expect(page.getByText('No payments were captured in this period.')).toBeVisible();
     await expect(page.getByText('No refunds were requested in this period.')).toBeVisible();
     await expect(page.getByText('No clinic payments were recorded in this period.')).toBeVisible();
-    await expect(page.getByText('No clinic payments were recorded in this period.')).toBeVisible();
   });
 
   test('a 403 says the role cannot view reports and offers no retry', async ({ page }) => {

@@ -47,7 +47,10 @@ function Screen() {
   const badRange = Boolean(from && to && from > to);
   const balances = useLoad(async () => {
     const result = await api.GET('/admin/clinic-payments/balances', { params: { query: { page: balancePage, clinic_id: clinic?.id } } });
-    return { rows: unwrap(result) as ClinicBalance[], meta: metaOf(result) };
+    const meta = metaOf(result);
+    // A void can remove the only row of the last page: go back to the page that now ends the list.
+    if (meta && balancePage > Math.max(1, meta.last_page)) setBalancePage(Math.max(1, meta.last_page));
+    return { rows: unwrap(result) as ClinicBalance[], meta };
   }, [balancePage, clinic?.id]);
   const list = useLoad(async () => {
     if (badRange) return null;
@@ -82,11 +85,14 @@ function Screen() {
     setVoiding(row);
   };
 
+  const unknown = voiding?.payment && pending?.kind === `void:${voiding.payment.id}`;
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const payment = voiding?.payment;
     if (!voiding || !payment) return;
-    const chosen = (pending?.body as { reason: VoidReason } | undefined)?.reason ?? reason;
+    // An unanswered attempt's reason is repeated only for the record it was made for.
+    const chosen = unknown ? (pending.body as { reason: VoidReason }).reason : reason;
     if (!chosen) return setReasonMissing(true);
     setError(null);
     const result = await run(`void:${payment.id}`, { reason: chosen }, async (key, body) =>
@@ -100,15 +106,22 @@ function Screen() {
     setError(e);
   };
 
-  const unknown = voiding?.payment && pending?.kind === `void:${voiding.payment.id}`;
+  const closeVoid = () => {
+    setVoiding(null);
+    if (unknown) {
+      discard();
+      refresh();
+    }
+  };
   const rows = list.data?.view === view ? list.data.rows : null;
+  const pastEnd = Boolean(balances.data?.meta && balances.data.meta.page > Math.max(1, balances.data.meta.last_page));
   const mayVoid = hasRole(account, ...VOID_ROLES);
 
   return (
     <>
       <PageHeader
         title="Clinic payments"
-        description="What clinics recorded that patients paid at the desk on HMO visits the HMO did not cover. MediConnect never held this money."
+        description="What clinics recorded that patients paid at the desk on HMO visits where coverage was not confirmed. MediConnect never held this money."
         actions={<Button variant="secondary" loading={list.loading && Boolean(list.data)} onClick={refresh}>Refresh</Button>}
       />
 
@@ -118,9 +131,9 @@ function Screen() {
 
       <Card title="Commission owed by clinics">
         <p className="muted">Charged on recorded payments and not collected. It is owed to MediConnect and is not money received.</p>
-        {balances.loading && !balances.data ? <StateMessage state="loading" message="Loading balances" /> : null}
+        {(balances.loading && !balances.data) || pastEnd ? <StateMessage state="loading" message="Loading balances" /> : null}
         {balances.error ? <StateMessage state="error" message={userMessage(balances.error)} onRetry={balances.reload} /> : null}
-        {!balances.error && balances.data && balances.data.rows.length === 0 ? <StateMessage state="empty" message={clinic ? 'This clinic owes no commission.' : 'No clinic owes commission.'} /> : null}
+        {!balances.error && !pastEnd && balances.data && balances.data.rows.length === 0 ? <StateMessage state="empty" message={clinic ? 'This clinic owes no commission.' : 'No clinic owes commission.'} /> : null}
         {!balances.error && balances.data && balances.data.rows.length > 0 ? (
           <ul className="settings-list">
             {balances.data.rows.map((b) => (
@@ -153,11 +166,11 @@ function Screen() {
       {list.error ? <StateMessage state="error" message={userMessage(list.error)} onRetry={list.reload} /> : null}
       {!list.error && !badRange && rows && rows.length === 0 ? <StateMessage state="empty" message={VIEWS[view].empty} /> : null}
       {!list.error && !badRange ? rows?.map((r) => (
-        <Row key={r.payment?.id ?? r.appointment_id} row={r} view={view} linkVisit={hasRole(account, 'CLINIC_MANAGER')} onVoid={mayVoid && view === 'recorded' ? () => startVoid(r) : undefined} />
+        <Row key={r.payment?.id ?? r.appointment_id} row={r} view={view} linkVisit={hasRole(account, 'CLINIC_MANAGER')} onVoid={mayVoid && view === 'recorded' ? () => startVoid(r) : undefined} onOnly={clinic ? undefined : () => only(r.clinic)} />
       )) : null}
       {!list.error && !badRange && list.data?.meta && rows && (rows.length > 0 || page > 1) ? <Pagination page={list.data.meta.page} lastPage={list.data.meta.last_page} total={list.data.meta.total} onPage={setPage} /> : null}
 
-      <dialog ref={dialog} className="dialog" aria-labelledby="void-title" onCancel={(e) => { e.preventDefault(); if (!busy) setVoiding(null); }}>
+      <dialog ref={dialog} className="dialog" aria-labelledby="void-title" onCancel={(e) => { e.preventDefault(); if (!busy) closeVoid(); }}>
         {voiding?.payment ? (
           <form onSubmit={submit} className="stack" noValidate>
             <h2 id="void-title">Void this record?</h2>
@@ -173,7 +186,7 @@ function Screen() {
             </SelectField>
             {reasonMissing ? <Notice tone="error">Choose a reason.</Notice> : null}
             <div className="dialog__actions">
-              <Button type="button" variant="secondary" disabled={busy} onClick={() => { setVoiding(null); if (unknown) { discard(); refresh(); } }}>{unknown ? 'Close and check' : 'Cancel'}</Button>
+              <Button type="button" variant="secondary" disabled={busy} onClick={closeVoid}>{unknown ? 'Close and check' : 'Cancel'}</Button>
               <Button type="submit" variant="danger" loading={busy}>{unknown ? 'Try again' : 'Void record'}</Button>
             </div>
           </form>
@@ -183,7 +196,7 @@ function Screen() {
   );
 }
 
-function Row({ row, view, linkVisit, onVoid }: { row: ClinicPaymentRow; view: View; linkVisit: boolean; onVoid?: () => void }) {
+function Row({ row, view, linkVisit, onVoid, onOnly }: { row: ClinicPaymentRow; view: View; linkVisit: boolean; onVoid?: () => void; onOnly?: () => void }) {
   const { payment, currency } = row;
   const money = (amount: number) => formatMoney({ amount, currency });
   return (
@@ -203,8 +216,9 @@ function Row({ row, view, linkVisit, onVoid }: { row: ClinicPaymentRow; view: Vi
           </>
         ) : null}
       </dl>
-      {linkVisit || onVoid ? (
+      {linkVisit || onVoid || onOnly ? (
         <div className="row-actions">
+          {onOnly ? <Button variant="ghost" onClick={onOnly} aria-label={`Show only ${row.clinic.name} (from visit ${row.reference_code})`}>Show only this clinic</Button> : null}
           {linkVisit ? <Link href={`/appointments/${row.appointment_id}`} className="button-link" aria-label={`Open visit ${row.reference_code}`}>Open visit</Link> : null}
           {onVoid ? <Button variant="danger" onClick={onVoid} aria-label={`Void the record for visit ${row.reference_code}`}>Void record</Button> : null}
         </div>

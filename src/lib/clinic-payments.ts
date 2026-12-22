@@ -1,4 +1,4 @@
-/** Payments clinics took at their desks on HMO visits the HMO did not cover (7C). Amounts are integer centavos. */
+/** Payments clinics took at their desks on HMO visits where coverage was not confirmed (7C). Amounts are integer centavos. */
 import type { components } from '@mediconnect/api-client';
 import { ApiError, userMessage } from './api';
 
@@ -42,9 +42,14 @@ export const VOID_ROLES = ['SUPER_ADMIN', 'FINANCE_OFFICER'];
 
 /** Pesos as typed ("520" or "520.50") to centavos, without floating-point arithmetic; null when not an amount. */
 export function parseAmount(text: string): number | null {
-  const match = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(text.trim().replaceAll(',', ''));
-  return match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : null;
+  // A comma only separates thousands: "50,00" is refused, never read as 5,000.00.
+  const match = /^(\d{1,3}(?:,\d{3}){1,2}|\d{1,9})(?:\.(\d{1,2}))?$/.exec(text.trim());
+  return match ? Number(match[1].replaceAll(',', '')) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : null;
 }
+
+/** Why `parseAmount` refused the text. */
+export const amountProblem = (text: string) =>
+  text.includes(',') ? 'Use a period for centavos, for example 50.00. A comma only separates thousands, as in 1,234.50.' : 'Enter an amount, for example 650.00.';
 
 export const amountText = (centavos: number) => `${Math.floor(centavos / 100)}.${String(centavos % 100).padStart(2, '0')}`;
 

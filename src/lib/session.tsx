@@ -52,8 +52,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     inFlight.current?.abort();
     const controller = (inFlight.current = new AbortController());
     setChecking(true);
+    // A timer, not AbortSignal.any: Safari before 17.4 lacks it.
+    const limit = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
     try {
-      const me = unwrap(await api.GET('/auth/me', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(CHECK_TIMEOUT_MS)]) }));
+      const me = unwrap(await api.GET('/auth/me', { signal: controller.signal }));
       if (turn !== latest.current) return;
       setAccount(me);
       setStatus('signedIn');
@@ -68,6 +70,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // is not kept: the check that follows a sign-in may have failed with the session open.
         setStatus((prev) => (prev === 'loading' || prev === 'signedOut' ? 'unavailable' : prev));
       }
+    } finally {
+      clearTimeout(limit);
     }
     setChecking(false);
   }, []);

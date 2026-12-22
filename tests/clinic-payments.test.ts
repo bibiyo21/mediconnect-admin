@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@mediconnect/api-client';
-import { amountText, clinicPaymentMessage, parseAmount } from '@/lib/clinic-payments';
+import { amountProblem, amountText, clinicPaymentMessage, parseAmount } from '@/lib/clinic-payments';
 
 describe('clinic payments', () => {
   it('reads typed pesos as whole centavos, exactly', () => {
@@ -8,7 +8,9 @@ describe('clinic payments', () => {
     expect(parseAmount(' 1,234.5 ')).toBe(123_450);
     expect(parseAmount('0.29')).toBe(29);
     expect(parseAmount('0')).toBe(0);
-    for (const bad of ['', '-1', '1.234', 'abc', '1e3', '.5']) expect(parseAmount(bad)).toBeNull();
+    for (const bad of ['', '-1', '1.234', 'abc', '1e3', '.5', '50,00', '1,50', '12,34.00', ',500']) expect(parseAmount(bad)).toBeNull();
+    expect(parseAmount('1,234,567')).toBe(123_456_700);
+    expect(amountProblem('50,00')).toContain('Use a period for centavos');
     expect(amountText(65_005)).toBe('650.05');
     expect(parseAmount(amountText(123_450))).toBe(123_450);
   });

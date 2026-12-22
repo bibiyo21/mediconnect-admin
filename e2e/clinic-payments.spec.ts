@@ -49,9 +49,12 @@ test('the desk records the full fee with one request, by keyboard', async ({ pag
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Record payment' });
   await expect(dialog.getByLabel('Amount collected (PHP)')).toHaveValue('500.00');
-  await expect(dialog).toContainText('MediConnect commission applies to this payment.');
+  await expect(dialog).toContainText('Visit MC-TEST01, Testa Patient,');
+  await expect(dialog).toContainText('Only MediConnect Finance can correct it later.');
+  await expect(dialog).toContainText('You are recording ₱500.00.');
+  await expect(dialog).not.toContainText('commission'); // for managers only
   await clean(page);
-  await dialog.getByRole('button', { name: 'Record payment' }).click();
+  await dialog.getByRole('button', { name: 'Record payment' }).dblclick();
   await expect(card(page)).toContainText('Recorded ₱500.00.');
   await expect(card(page)).toContainText('Paid at the clinic: ₱500.00');
   await expect(card(page)).not.toContainText('commission owed');
@@ -72,6 +75,11 @@ test('a discount needs a reason; a manager sees the commission as owed; a lost a
   await card(page).getByRole('button', { name: 'Record payment' }).click();
   const dialog = page.getByRole('dialog');
   const amount = dialog.getByLabel('Amount collected (PHP)');
+  await expect(dialog).toContainText('MediConnect commission applies to this payment.');
+  await amount.fill('4,00');
+  await dialog.getByRole('button', { name: 'Record payment' }).click();
+  await expect(dialog).toContainText('Use a period for centavos');
+  expect(sent).toHaveLength(0);
   await amount.fill('900');
   await dialog.getByRole('button', { name: 'Record payment' }).click();
   await expect(dialog).toContainText('record no more than that');
@@ -121,9 +129,22 @@ test('zero is sent as not collected, and a refusal is shown and re-read', async 
 
 test('before completion with no agreement, staff are told to ask in the app; no button without the action', async ({ page }) => {
   await openVisit(page, { status: 'CHECKED_IN', allowed_actions: [], coverage: { id: 'cv1', status: 'UNAVAILABLE', loa_required: null, checked_at: null, self_pay_consented: false, blocking_reason: null } });
-  await expect(card(page)).toContainText('Ask the patient to agree to pay in the app before you complete the visit.');
+  await expect(card(page)).toContainText('The HMO could not be reached, so coverage is not confirmed.');
+  await expect(card(page)).toContainText('ask them to agree in the app before you complete the visit. After that, coverage can no longer be recorded.');
+  await expect(card(page)).not.toContainText('does not cover');
   await expect(card(page).getByRole('button')).toHaveCount(0);
   await clean(page);
+});
+
+const rejected = { id: 'cv1', status: 'REJECTED', loa_required: false, checked_at: '2027-01-10T01:00:00Z', self_pay_consented: false, blocking_reason: null };
+
+test('a rejected, interrupted visit still asks for agreement; a visit with no fee does not', async ({ page }) => {
+  const { set } = await openVisit(page, { status: 'INTERRUPTED', allowed_actions: [], coverage: rejected });
+  await expect(card(page)).toContainText('The HMO does not cover this visit.');
+  set({ status: 'CHECKED_IN', allowed_actions: [], coverage: rejected, fee: { amount: 0, currency: 'PHP' } });
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Details' })).toBeVisible();
+  await expect(card(page)).toHaveCount(0);
 });
 
 test('a self-pay visit has no payment card', async ({ page }) => {
@@ -153,6 +174,7 @@ async function openFinance(page: Page, roles = ['FINANCE_OFFICER'], options: { s
   });
   await page.goto('/clinic-payments');
   await expect(page.getByRole('heading', { level: 1, name: 'Clinic payments' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('main')).toContainText('where coverage was not confirmed');
   return { queries, voids };
 }
 
@@ -204,6 +226,85 @@ test('Finance voids a record with a reason and a fresh code', async ({ page }) =
   expect(voids).toHaveLength(1);
   expect(voids[0].body).toEqual({ reason: 'WRONG_AMOUNT' });
   expect(voids[0].key).toBeTruthy();
+});
+
+for (const role of ['ADMIN', 'SUPPORT_AGENT']) {
+  test(`${role} reads the records but has no void button`, async ({ page }) => {
+    await openFinance(page, [role]);
+    await expect(page.getByRole('region', { name: 'Visit MC-TEST01' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Void/ })).toHaveCount(0);
+  });
+}
+
+test('an unanswered void repeats the same request; its reason never reaches another record', async ({ page }) => {
+  await openFinance(page);
+  const OTHER = '01a1ef01-0000-7000-8000-00000000c002';
+  await page.route(/\/api\/v1\/admin\/clinic-payments(\?.*)?$/, (r) => reply(r, 200, [row(), row({ reference_code: 'MC-TEST02', payment: payment({ id: OTHER }) })]));
+  const sent: { url: string; key: string; body: unknown }[] = [];
+  await page.route('**/clinic-payments/*/void', (r) => {
+    sent.push({ url: r.request().url(), key: r.request().headers()['idempotency-key'], body: r.request().postDataJSON() });
+    return reply(r, 500, null, { code: 'SERVER_ERROR' });
+  });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Void this record?' });
+  const open = (ref: string) => page.getByRole('button', { name: `Void the record for visit ${ref}` }).click();
+
+  await open('MC-TEST01');
+  await dialog.getByLabel('Reason').selectOption('WRONG_AMOUNT');
+  await dialog.getByRole('button', { name: 'Void record' }).click();
+  await dialog.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toEqual(sent[0]);
+  await expect(dialog.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  await open('MC-TEST02');
+  await expect(dialog.getByLabel('Reason')).toHaveValue('');
+  await dialog.getByRole('button', { name: 'Void record' }).click();
+  await expect(dialog).toContainText('Choose a reason.');
+  expect(sent).toHaveLength(2);
+  await dialog.getByLabel('Reason').selectOption('WRONG_VISIT');
+  await dialog.getByRole('button', { name: 'Void record' }).click();
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2].body).toEqual({ reason: 'WRONG_VISIT' });
+  expect(sent[2].url).toContain(OTHER);
+});
+
+test('a conflict of interest is explained on the screen', async ({ page }) => {
+  await openFinance(page);
+  await page.route('**/clinic-payments/*/void', (r) => reply(r, 403, null, { code: 'FORBIDDEN', reason_code: 'conflict_of_interest', message: 'Someone else must void this record.' }));
+  await page.getByRole('button', { name: 'Void the record for visit MC-TEST01' }).click();
+  await page.getByRole('dialog').getByLabel('Reason').selectOption('OTHER');
+  await page.getByRole('dialog').getByRole('button', { name: 'Void record' }).click();
+  await expect(page.getByText('Someone else must void this record. Your request changed nothing.')).toBeVisible();
+});
+
+test('a list row filters by its clinic even when nobody owes commission', async ({ page }) => {
+  const { queries } = await openFinance(page);
+  await page.route(/\/api\/v1\/admin\/clinic-payments\/balances(\?.*)?$/, (r) => reply(r, 200, []));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByText('No clinic owes commission.')).toBeVisible();
+  await page.getByRole('button', { name: `Show only ${clinic.name} (from visit MC-TEST01)` }).click();
+  await expect.poll(() => queries.at(-1)?.get('clinic_id')).toBe(clinic.id);
+  await expect(page.getByRole('button', { name: 'Show all clinics' })).toBeVisible();
+});
+
+test('balances go back when the last page empties, instead of saying nobody owes', async ({ page }) => {
+  await openFinance(page);
+  let pages = 2;
+  await page.route(/\/api\/v1\/admin\/clinic-payments\/balances(\?.*)?$/, (r) => {
+    const n = Number(new URL(r.request().url()).searchParams.get('page'));
+    return reply(r, 200, n > pages ? [] : [{ clinic, currency: 'PHP', commission_owed: n * 100, formatted: `₱${n}.00` }], { meta: { page: n, per_page: 25, total: pages, last_page: pages } });
+  });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const balances = page.getByRole('region', { name: 'Commission owed by clinics' });
+  await balances.getByRole('button', { name: 'Next' }).click();
+  await expect(balances).toContainText('₱2.00 owed');
+  pages = 1;
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(balances).toContainText('₱1.00 owed');
+  await expect(balances).not.toContainText('No clinic owes commission.');
 });
 
 test('a clinic manager reads but cannot void, and can open the visit', async ({ page }) => {

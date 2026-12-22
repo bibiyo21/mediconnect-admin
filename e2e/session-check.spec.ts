@@ -39,6 +39,13 @@ for (const outage of outages) {
   });
 }
 
+test('the console opens where AbortSignal.any does not exist (Safari before 17.4)', async ({ page }) => {
+  await page.addInitScript(() => { Reflect.deleteProperty(AbortSignal, 'any'); });
+  await mockApi(page);
+  await page.goto('/');
+  await expect(overview(page)).toBeVisible({ timeout: 60_000 });
+});
+
 test('staff can choose to sign in instead while the check is failing', async ({ page }) => {
   await mockApi(page, { session: 'signedOut' });
   await page.route(ME, refuse(500));
