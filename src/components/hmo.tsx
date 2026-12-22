@@ -189,6 +189,7 @@ export const HMO_TABS = [
   { href: '/hmos', label: 'Directory' },
   { href: '/hmos/submissions', label: 'Submissions' },
   { href: '/hmos/duplicates', label: 'Possible duplicates' },
+  { href: '/hmos/imports', label: 'Register import' },
 ];
 
 export type Outcome = { tone: Exclude<Tone, 'neutral'>; text: string } | null;

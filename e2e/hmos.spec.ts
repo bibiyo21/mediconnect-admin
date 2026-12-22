@@ -34,7 +34,7 @@ async function mockHmo(page: Page, roles = ['ADMIN']) {
     candidates: [{ hmo_id: HMO, name: 'Example Health', level: 'FUZZY', score: 0.8, band: 'LIKELY', reason: 'name_similarity' }], reviewed_by: null, reviewed_at: null, created_at: '2026-12-01T00:00:00Z',
   }])));
   await page.route(/\/api\/v1\/admin\/hmos\/duplicates(\?.*)?$/, (r) => r.fulfill(ok([{
-    id: 'dup1', source: { id: HMO, name: 'Example Health', verification_status: 'VERIFIED' }, candidate: { id: OTHER, name: 'Example Healthcare', verification_status: 'UNVERIFIED' },
+    id: 'dup1', source: { id: HMO, name: 'Example Health', verification_status: 'VERIFIED', merged: false }, candidate: { id: OTHER, name: 'Example Healthcare', verification_status: 'UNVERIFIED', merged: false },
     similarity_score: 0.82, match_reason: 'name_similarity', relationship_type: 'UNKNOWN', review_status: 'OPEN', reviewed_at: null, created_at: '2026-12-01T00:00:00Z',
   }])));
   await page.route(/\/api\/v1\/hmos(\?.*)?$/, (r) => r.fulfill(ok([{ id: HMO, name: 'Example Health', organization_type: 'HMO', redirected_from: null }])));
@@ -182,4 +182,61 @@ test('clinic staff see no HMO directory or review links', async ({ page }) => {
   await page.goto('/coverage-checks');
   await expect(page.getByRole('heading', { level: 1, name: 'Coverage checks' })).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('a[href="/hmos"], a[href="/hmo-reviews"]')).toHaveCount(0);
+});
+
+const BATCH = '01a1ee02-0000-7000-8000-0000000000e1';
+const batch = {
+  id: BATCH, source: { name: 'Example register', type: 'REGULATOR_REGISTER', url: null }, publication_date: '2026-12-01', sha256: 'x', status: 'IN_REVIEW',
+  counts: { new: 1, changed: 0, unchanged: 0, removed: 0, invalid: 0 }, retrieved_at: '2026-12-20T02:00:00Z', applied_at: null,
+};
+const record = {
+  id: '01a1ee02-0000-7000-8000-0000000000f1', row_number: 1, diff_type: 'NEW', proposed: { name: 'Sample Care', legal_name: 'Sample Care Inc.', license_number: 'TEST-CA-1' },
+  current: null, validation_errors: [], review_decision: 'PENDING',
+};
+
+async function mockImports(page: Page) {
+  await mockHmo(page);
+  await page.route(/\/api\/v1\/admin\/hmos\/imports(\?.*)?$/, (r) => r.fulfill(r.request().method() === 'POST'
+    ? json(201, { success: true, data: batch, message: null })
+    : ok([batch])));
+  await page.route(/\/api\/v1\/admin\/hmos\/imports\/[0-9a-f-]+$/, (r) => r.fulfill(ok(batch)));
+  await page.route(/\/api\/v1\/admin\/hmos\/imports\/[0-9a-f-]+\/records(\?.*)?$/, (r) => r.fulfill(ok([record])));
+}
+
+test('register upload: needs a file and a date, then opens the staged import', async ({ page }) => {
+  await mockImports(page);
+  await page.goto('/hmos/imports');
+  await page.getByRole('button', { name: 'Upload and compare' }).click({ timeout: 60_000 });
+  await expect(page.getByText('Choose a CSV file.')).toBeVisible();
+  await clean(page);
+  await page.getByLabel('CSV file').setInputFiles({ name: 'register.csv', mimeType: 'text/csv', buffer: Buffer.from('legal_name\nSample Care Inc.\n') });
+  await page.getByLabel('Publication date').fill('2026-12-01');
+  await page.getByRole('button', { name: 'Upload and compare' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Review import' })).toBeVisible({ timeout: 60_000 });
+});
+
+test('register review: decide a row, then apply with step-up', async ({ page }) => {
+  await mockImports(page);
+  const sent: Request[] = [];
+  await page.route(/\/decision$/, (r) => { sent.push(r.request()); return r.fulfill(ok({ ...record, review_decision: 'APPROVE' })); });
+  await page.route(/\/apply$/, (r) => {
+    sent.push(r.request());
+    return r.fulfill(sent.length === 2
+      ? json(401, { success: false, message: 'Confirm it is you.', errors: {}, code: 'STEP_UP_REQUIRED', request_id: null })
+      : ok({ ...batch, status: 'APPLIED' }));
+  });
+  await page.goto(`/hmos/imports/${BATCH}`);
+  await page.getByRole('button', { name: 'Approve' }).click({ timeout: 60_000 });
+  await expect(page.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-pressed', 'true');
+  await clean(page);
+  expect(sent[0].postDataJSON()).toEqual({ decision: 'APPROVE' });
+
+  await page.getByRole('button', { name: 'Apply import' }).click();
+  await page.getByRole('button', { name: 'Apply approved rows' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox').fill('123456');
+  await dialog.getByRole('button', { name: 'Verify' }).click();
+  await expect(page.getByText('The import was applied.')).toBeVisible();
+  expect(sent).toHaveLength(3);
+  expect(sent[1].headers()['idempotency-key']).toBe(sent[2].headers()['idempotency-key']);
 });

@@ -10,6 +10,9 @@ export type Duplicate = S['HmoDuplicateResource'];
 export type Accreditation = S['AccreditationResource'];
 export type Acceptance = S['AcceptanceResource'];
 export type CoverageCheck = S['CoverageCheckResource'];
+export type ImportRecord = S['HmoImportRecordResource'];
+/** The contract types `counts` loosely; this is what the server sends. */
+export type ImportBatch = Omit<S['HmoImportBatchResource'], 'counts'> & { counts: Record<'new' | 'changed' | 'unchanged' | 'removed' | 'invalid', number> };
 export type OrganizationForm = Omit<S['CreateHmoRequest'], 'verify'>;
 
 export type Ref = { id: string; name: string };
@@ -85,4 +88,38 @@ export function coverageBody(check: CoverageCheck, answer: S['DecideCoverageChec
     loa_reference: answer === 'VERIFIED' ? orNull(loa) : null,
     notes: orNull(notes),
   };
+}
+
+export const IMPORT_STATUS: Record<string, { label: string; tone: Tone }> = {
+  IN_REVIEW: { label: 'Waiting for review', tone: 'warning' },
+  APPLIED: { label: 'Applied', tone: 'success' },
+  ABANDONED: { label: 'Abandoned', tone: 'neutral' },
+};
+
+export const DIFF: Record<string, { label: string; tone: Tone }> = {
+  NEW: { label: 'New', tone: 'info' },
+  CHANGED: { label: 'Changed', tone: 'warning' },
+  UNCHANGED: { label: 'Unchanged', tone: 'neutral' },
+  REMOVED: { label: 'Removed from the register', tone: 'error' },
+};
+
+export const DECISION: Record<string, { label: string; tone: Tone }> = {
+  PENDING: { label: 'Not decided', tone: 'neutral' },
+  APPROVE: { label: 'Approved', tone: 'success' },
+  REJECT: { label: 'Rejected', tone: 'error' },
+  DEFER: { label: 'Deferred', tone: 'warning' },
+};
+
+const ROW_ERRORS: Record<string, string> = {
+  invalid_name: 'The name is missing, cannot be read or is too long.',
+  license_too_long: 'The licence number is too long.',
+  ambiguous_match: 'More than one organization matches this row.',
+  duplicate_in_file: 'Another row in the file points to the same organization, legal name or licence number.',
+  matched_through_merge: 'This matched an organization that was merged away. It points to the one it became and changes nothing.',
+};
+
+/** What is wrong with a staged row. `blocked` rows cannot be approved; the merge note alone does not block. */
+export function rowErrors(record: Pick<ImportRecord, 'validation_errors'>): { messages: string[]; blocked: boolean } {
+  const codes = Array.isArray(record.validation_errors) ? (record.validation_errors as string[]) : [];
+  return { messages: codes.map((c) => ROW_ERRORS[c] ?? 'This row has a problem.'), blocked: codes.some((c) => c !== 'matched_through_merge') };
 }

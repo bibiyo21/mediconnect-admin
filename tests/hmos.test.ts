@@ -1,5 +1,5 @@
 import { ApiError } from '@/lib/api';
-import { changedFields, coverageBody, hmoMessage, isRefusal, orNull, pickerOptions, type CoverageCheck } from '@/lib/hmos';
+import { changedFields, coverageBody, hmoMessage, isRefusal, orNull, pickerOptions, rowErrors, type CoverageCheck } from '@/lib/hmos';
 import { describe, expect, it } from 'vitest';
 
 const visit = { appointment: { id: 'a1', reference_code: 'MC-1', starts_at: '2027-01-12T02:00:00Z' }, walk_in: null } as unknown as CoverageCheck;
@@ -71,5 +71,13 @@ describe('isRefusal (M-2: still in progress is not "not changed")', () => {
 describe('changedFields (M-3: a save never puts back an old verification)', () => {
   it('sends only what was edited', () => {
     expect(changedFields({ copay_rule: null, verification_status: 'VERIFIED' }, { copay_rule: '10%', verification_status: 'VERIFIED' })).toEqual({ copay_rule: '10%' });
+  });
+});
+
+describe('rowErrors', () => {
+  it('blocks approval for every code except the merge note', () => {
+    expect(rowErrors({ validation_errors: [] })).toEqual({ messages: [], blocked: false });
+    expect(rowErrors({ validation_errors: ['matched_through_merge'] }).blocked).toBe(false);
+    expect(rowErrors({ validation_errors: ['matched_through_merge', 'duplicate_in_file'] }).blocked).toBe(true);
   });
 });

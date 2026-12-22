@@ -48,7 +48,8 @@ function PairCard({ pair: d, reload, onDone }: { pair: Duplicate; reload: (error
   const [relationship, setRelationship] = useState('SAME_ORGANIZATION');
   const [note, setNote] = useState('');
   const [merge, setMerge] = useState<{ from: Ref; into: Ref } | null>(null);
-  const canMerge = d.review_status === 'OPEN' || d.relationship_type === 'SAME_ORGANIZATION';
+  const merged = d.source.merged || d.candidate.merged;
+  const canMerge = !merged && (d.review_status === 'OPEN' || d.relationship_type === 'SAME_ORGANIZATION');
 
   return (
     <Card title={`${d.source.name} and ${d.candidate.name}`}>
@@ -57,6 +58,7 @@ function PairCard({ pair: d, reload, onDone }: { pair: Duplicate; reload: (error
           <li key={h.id}>
             <Link href={`/hmos/${h.id}`}>{h.name}</Link>
             <Badge tone={VERIFICATION[h.verification_status]?.tone}>{VERIFICATION[h.verification_status]?.label ?? h.verification_status}</Badge>
+            {h.merged ? <Badge>Merged</Badge> : null}
           </li>
         ))}
       </ul>
@@ -74,6 +76,7 @@ function PairCard({ pair: d, reload, onDone }: { pair: Duplicate; reload: (error
           </div>
         </WriteForm>
       ) : <p>Decision: {RELATIONSHIPS[d.relationship_type as keyof typeof RELATIONSHIPS] ?? d.relationship_type}</p>}
+      {merged ? <p className="muted">Already merged. There is nothing left to merge.</p> : null}
       {!canMerge ? null : merge ? (
         <MergeForm source={merge.from} destination={merge.into} onMerged={() => { setMerge(null); onDone('The organizations were merged.'); }} onCancel={(unknown) => { setMerge(null); if (unknown) reload(); }} />
       ) : (
