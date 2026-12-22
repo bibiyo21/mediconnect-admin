@@ -8,7 +8,7 @@ import { ReviewActions } from '@/components/hmo-review';
 import { Badge, Button, Card, Notice, PageHeader, StateMessage } from '@/components/ui';
 import { api, ApiError, formatDateTime, unwrap } from '@/lib/api';
 import { DOCUMENT_TYPES, SCAN, saveDocument } from '@/lib/hmo-documents';
-import { hmoMessage, VERIFICATION, type Accreditation } from '@/lib/hmos';
+import { hmoMessage, NOT_ON_REGISTER, VERIFICATION, type Accreditation } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
 
 export default function AccreditationReview() {
@@ -42,6 +42,7 @@ export default function AccreditationReview() {
       <p><Link href="/hmo-reviews">← HMO reviews</Link></p>
       <PageHeader title={`${a.hmo.name} accreditation`} description={`${a.clinic_name} · ${a.location_name}`} actions={<Badge tone={v?.tone}>{v?.label ?? a.verification_status}</Badge>} />
       {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
+      {a.hmo.regulator_not_listed ? <Notice tone="warning">{NOT_ON_REGISTER}</Notice> : null}
       <Card title="Submitted details">
         <dl className="details">
           <dt>Reference</dt><dd>{a.accreditation_reference ?? '—'}</dd>

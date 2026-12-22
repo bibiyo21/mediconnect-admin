@@ -100,7 +100,7 @@ export function HmoPicker({ label, value, onChange, error, suggestions = [], exc
       <div className="field">
         <SelectField label={label} value={value} onChange={(e) => choose(e.target.value)}>
           <option value="">{loading && !data ? 'Loading…' : options.length === 0 ? 'No verified organization found' : 'Choose an organization'}</option>
-          {options.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+          {options.map((h) => <option key={h.id} value={h.id}>{h.regulator_not_listed ? `${h.name} (not listed by the regulator)` : h.name}</option>)}
         </SelectField>
         {error ? <p className="field__error" role="alert">{error}</p> : null}
         {loadError ? <p className="field__error" role="alert">{hmoMessage(loadError)}</p> : null}
@@ -158,7 +158,7 @@ export function MergeForm({ source, destination, onMerged, onCancel }: { source:
     if (!into || reason.trim().length < 10) return setMissing(true);
     setMissing(false);
     void write.send(`merge:${source.id}`, { destination_hmo_id: into.id, reason: reason.trim() }, async (key, body) =>
-      unwrap(await api.POST('/admin/hmos/{id}/merge', { params: { path: { id: source.id }, header: { 'Idempotency-Key': key } }, body })), { onDone: (merged) => onMerged(mergeSummary((merged as { moved_counts: Record<string, number> }).moved_counts)) });
+      unwrap(await api.POST('/admin/hmos/{id}/merge', { params: { path: { id: source.id }, header: { 'Idempotency-Key': key } }, body })), { onDone: (merged) => onMerged(mergeSummary(merged.moved_counts)) });
   };
 
   return (

@@ -307,3 +307,44 @@ test('register review: decide a row, then apply with step-up', async ({ page }) 
   expect(sent).toHaveLength(3);
   expect(sent[1].headers()['idempotency-key']).toBe(sent[2].headers()['idempotency-key']);
 });
+
+test('an HMO the regulator does not list is flagged to the reviewer and in the clinic picker (D-1)', async ({ page }) => {
+  await mockHmo(page);
+  const flagged = { ...accreditation, hmo: { ...accreditation.hmo, regulator_not_listed: true } };
+  await page.route(/\/api\/v1\/admin\/hmo-reviews\/accreditations(\?.*)?$/, (r) => r.fulfill(ok([flagged])));
+  await page.route(/\/api\/v1\/admin\/hmo-reviews\/accreditations\/[0-9a-f-]+$/, (r) => r.fulfill(ok(flagged)));
+  await page.route(/\/api\/v1\/hmos(\?.*)?$/, (r) => r.fulfill(ok([{ id: HMO, name: 'Example Health', regulator_not_listed: true }])));
+  for (const path of ['/hmo-reviews', `/hmo-reviews/accreditations/${ACC}`]) {
+    await page.goto(path);
+    await expect(page.getByText('The official regulator does not list this HMO', { exact: false })).toBeVisible({ timeout: 60_000 });
+    await clean(page);
+  }
+  await page.goto(`/clinics/${CLINIC}/accreditations`);
+  await expect(page.getByRole('option', { name: 'Example Health (not listed by the regulator)' }).first()).toBeAttached({ timeout: 60_000 });
+});
+
+test('an acceptance waits for the plans of the chosen HMO, so "All plans" is never sent by mistake', async ({ page }) => {
+  await mockHmo(page, ['CLINIC_MANAGER']);
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/management$/, (r) => r.fulfill(ok({ id: CLINIC, name: 'Example Clinic', locations: [{ id: LOCATION, name: 'Main branch' }] })));
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/doctor-assignments$/, (r) => r.fulfill(ok([{ id: 'as1', status: 'ACTIVE', doctor_profile_id: 'd1', doctor_display_name: 'Dr. Example', clinic_location_id: LOCATION }])));
+  await page.route(/\/api\/v1\/doctors\/d1\/accepted-hmos\/records$/, (r) => r.fulfill(ok([])));
+  let failing = true;
+  await page.route(/\/api\/v1\/hmos\/[0-9a-f-]+\/plans$/, (r) => r.fulfill(failing ? json(500, { success: false, code: 'SERVER_ERROR', message: 'x', errors: {} }) : ok([{ id: 'p1', name: 'Gold' }])));
+  const sent: Request[] = [];
+  await page.route(/\/api\/v1\/doctors\/d1\/accepted-hmos$/, (r) => { sent.push(r.request()); return r.fulfill(json(201, { success: true, data: {}, message: null })); });
+  await page.goto(`/clinics/${CLINIC}/accreditations`);
+  const form = page.getByRole('form', { name: 'Add an accepted HMO' });
+  await form.getByLabel('Accepted HMO', { exact: true }).selectOption(HMO, { timeout: 60_000 });
+  await form.getByLabel('Accepted from').fill('2026-12-01');
+  await expect(form.getByText('The plans of this HMO did not load', { exact: false })).toBeVisible();
+  await expect(form.getByLabel('Plan')).toBeDisabled();
+  await form.getByRole('button', { name: 'Submit acceptance' }).click();
+  expect(sent).toHaveLength(0);
+  await clean(page);
+  failing = false;
+  await form.getByRole('button', { name: 'Try again' }).click();
+  await expect(form.getByLabel('Plan')).toBeEnabled();
+  await form.getByRole('button', { name: 'Submit acceptance' }).click();
+  await expect(page.getByText('Patients see it after MediConnect verifies it.')).toBeVisible();
+  expect(sent).toHaveLength(1);
+});

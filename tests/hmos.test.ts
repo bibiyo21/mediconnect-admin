@@ -36,8 +36,14 @@ describe('hmoMessage', () => {
 describe('mergeSummary', () => {
   it('names what was skipped and replaced, and stays quiet about zero and moved rows', () => {
     expect(mergeSummary({ hmo_plans: 3, skipped_hmo_memberships: 2, skipped_hmo_doctor_acceptance: 0, replaced_hmo_clinic_accreditations: 1 }))
-      .toBe('The organizations were merged. Not moved, because the destination already has the same: 2 patient cards. Ended at the destination and replaced by the verified one: 1 clinic accreditation.');
+      .toBe('The organizations were merged. Not moved, because the destination already has one for the same card, or the same place and start date: 2 patient cards. Ended at the destination and replaced by the verified one: 1 clinic accreditation.');
     expect(mergeSummary({ hmo_plans: 3 })).toBe('The organizations were merged.');
+  });
+
+  it('gives the name left out its own reason: a third organization uses it', () => {
+    expect(mergeSummary({ skipped_source_name_alias: 1 }))
+      .toBe('The organizations were merged. The old name was not kept, because another organization uses it. Check that organization.');
+    expect(mergeSummary({ skipped_source_name_alias: 0 })).toBe('The organizations were merged.');
   });
 });
 
@@ -54,6 +60,11 @@ describe('pickerOptions (M-1: a merge must go where the screen says)', () => {
 
   it('keeps the chosen organization when a new search no longer finds it', () => {
     expect(pickerOptions([beta], [], alpha, 'a')).toEqual([alpha, beta]);
+  });
+
+  it('keeps the register flag on a suggested organization', () => {
+    const flagged = { ...alpha, regulator_not_listed: true };
+    expect(pickerOptions([flagged], [alpha], null, '')).toEqual([flagged]);
   });
 
   it('adds nothing twice, drops it once the value is cleared, and never offers the excluded one', () => {

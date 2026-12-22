@@ -15,7 +15,10 @@ export type ImportRecord = S['HmoImportRecordResource'];
 export type ImportBatch = Omit<S['HmoImportBatchResource'], 'counts'> & { counts: Record<'new' | 'changed' | 'unchanged' | 'removed' | 'invalid', number> };
 export type OrganizationForm = Omit<S['CreateHmoRequest'], 'verify'>;
 
-export type Ref = { id: string; name: string };
+export type Ref = { id: string; name: string; regulator_not_listed?: boolean };
+
+/** Shown to staff wherever a flagged HMO is chosen or reviewed: the server refuses new bookings with it (HAG-95). */
+export const NOT_ON_REGISTER = 'The official regulator does not list this HMO. Patients cannot book with it, even after it is verified.';
 export type Candidate = { hmo_id: string; name: string; band: string; score: number };
 export type Tone = 'neutral' | 'success' | 'warning' | 'error' | 'info';
 
@@ -66,20 +69,22 @@ const MERGE_ROWS: Record<string, [string, string]> = {
   hmo_clinic_accreditations: ['clinic accreditation', 'clinic accreditations'],
   hmo_doctor_acceptance: ['doctor acceptance', 'doctor acceptances'],
   hmo_memberships: ['patient card', 'patient cards'],
-  source_name_alias: ['other name for the old organization', 'other names for the old organization'],
 };
 
 /** What a merge did not simply move: the `skipped_*` and `replaced_*` counts. */
 export function mergeSummary(counts: Record<string, number>): string {
-  const list = (prefix: string) => Object.entries(counts)
+  const list = (prefix: string, from = counts) => Object.entries(from)
     .filter(([key, n]) => key.startsWith(prefix) && n > 0)
     .map(([key, n]) => `${n} ${MERGE_ROWS[key.slice(prefix.length)]?.[n === 1 ? 0 : 1] ?? key.slice(prefix.length).replaceAll('_', ' ')}`)
     .join(', ');
-  const skipped = list('skipped_');
+  // A third organization holds the name, so it is not the destination that "already has" it.
+  const { skipped_source_name_alias: nameLeftOut = 0, ...rows } = counts;
+  const skipped = list('skipped_', rows);
   const replaced = list('replaced_');
   return [
     'The organizations were merged.',
-    skipped ? `Not moved, because the destination already has the same: ${skipped}.` : '',
+    skipped ? `Not moved, because the destination already has one for the same card, or the same place and start date: ${skipped}.` : '',
+    nameLeftOut > 0 ? 'The old name was not kept, because another organization uses it. Check that organization.' : '',
     replaced ? `Ended at the destination and replaced by the verified one: ${replaced}.` : '',
   ].filter(Boolean).join(' ');
 }
@@ -101,7 +106,8 @@ export function isRefusal(error: unknown): boolean {
 
 /** The chosen organization stays among the options when a new search no longer finds it, so the select shows what will be sent. */
 export function pickerOptions(found: Ref[], suggestions: Ref[], chosen: Ref | null, chosenId: string, exclude?: string): Ref[] {
-  const options = [...suggestions, ...found.filter((h) => !suggestions.some((s) => s.id === h.id))];
+  // A suggestion carries no register flag, so the found record stands in for it.
+  const options = [...suggestions.map((s) => found.find((h) => h.id === s.id) ?? s), ...found.filter((h) => !suggestions.some((s) => s.id === h.id))];
   if (chosen && chosen.id === chosenId && !options.some((h) => h.id === chosenId)) options.unshift(chosen);
   return options.filter((h) => h.id !== exclude);
 }

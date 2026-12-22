@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { HmoPicker, useHmoWrite, WriteForm, type Outcome } from '@/components/hmo';
 import { Badge, Button, Card, Notice, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, fieldError, unwrap } from '@/lib/api';
-import { acceptanceBody, EMPTY_ACCEPTANCE, hmoMessage, VERIFICATION, type Acceptance } from '@/lib/hmos';
+import { acceptanceBody, EMPTY_ACCEPTANCE, hmoMessage, NOT_ON_REGISTER, VERIFICATION, type Acceptance } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
 
 export function DoctorAcceptances({ clinicId, locationId }: { clinicId: string; locationId: string }) {
@@ -20,7 +20,7 @@ export function DoctorAcceptances({ clinicId, locationId }: { clinicId: string; 
   return (
     <section className="stack" aria-labelledby="acceptances-heading">
       <h2 id="acceptances-heading" className="card__title">HMOs accepted by doctors</h2>
-      <p className="muted">For in-person visits at this location. Doctors add their own online acceptance.</p>
+      <p className="muted">For in-person visits at this location. Doctors cannot add their own online acceptance yet.</p>
       {loading && !data ? <StateMessage state="loading" message="Loading doctors" /> : null}
       {error ? <StateMessage state="error" message={hmoMessage(error)} onRetry={reload} /> : null}
       {!error && data && !doctor ? <StateMessage state="empty" message="No doctor practises at this location yet." /> : null}
@@ -49,12 +49,18 @@ function Rows({ doctorId, doctorName, locationId }: { doctorId: string; doctorNa
   const [missing, setMissing] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
   const plans = useLoad(
-    async () => (form.hmo_id ? unwrap(await api.GET('/hmos/{id}/plans', { params: { path: { id: form.hmo_id } } })) : []),
+    async () => ({ hmoId: form.hmo_id, list: form.hmo_id ? unwrap(await api.GET('/hmos/{id}/plans', { params: { path: { id: form.hmo_id } } })) : [] }),
     [form.hmo_id],
   );
+  // useLoad keeps the last answer while the next one loads or fails: only the chosen HMO's plans count.
+  const planList = plans.data?.hmoId === form.hmo_id && !plans.loading && !plans.error ? plans.data.list : null;
+  const plansFailed = Boolean(form.hmo_id) && !plans.loading && Boolean(plans.error);
+  // Without its plans, "All plans" could be submitted by mistake and tell patients more than is true.
+  const plansReady = !form.hmo_id || planList !== null;
 
   const submit = () => {
-    if (!form.hmo_id || !form.from) return setMissing(true);
+    // A retry repeats the request already sent, so the plan list no longer matters.
+    if (!form.hmo_id || !form.from || (!plansReady && !write.pending)) return setMissing(true);
     setMissing(false);
     setOutcome(null);
     void write.send('accept', acceptanceBody(form, locationId), async (key, body) => unwrap(await api.POST('/doctors/{doctorId}/accepted-hmos', { params: { path: { doctorId }, header: { 'Idempotency-Key': key } }, body })),
@@ -73,9 +79,9 @@ function Rows({ doctorId, doctorName, locationId }: { doctorId: string; doctorNa
           <WriteForm write={write} label="Add an accepted HMO" submitLabel="Submit acceptance" onSubmit={submit}>
             <HmoPicker label="Accepted HMO" value={form.hmo_id} onChange={(hmo_id) => setForm({ ...form, hmo_id, plan: '' })} error={fieldError(write.error, 'hmo_id') ?? (missing && !form.hmo_id ? 'Choose the accepted HMO.' : undefined)} />
             <div className="filters">
-              <SelectField label="Plan" value={form.plan} onChange={(e) => setForm({ ...form, plan: e.target.value })}>
-                <option value="">All plans</option>
-                {plans.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              <SelectField label="Plan" value={form.plan} disabled={!plansReady} onChange={(e) => setForm({ ...form, plan: e.target.value })}>
+                <option value="">{plansReady ? 'All plans' : plansFailed ? 'Plans not loaded' : 'Loading plans…'}</option>
+                {planList?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </SelectField>
               <SelectField label="Letter of authorization (LOA)" value={form.loa} onChange={(e) => setForm({ ...form, loa: e.target.value })}>
                 <option value="">Not known</option>
@@ -85,6 +91,8 @@ function Rows({ doctorId, doctorName, locationId }: { doctorId: string; doctorNa
               <TextField label="Accepted from" type="date" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} error={fieldError(write.error, 'effective_from') ?? (missing && !form.from ? 'Enter the date it starts.' : undefined)} required />
               <TextField label="Accepted until (optional)" type="date" value={form.until} onChange={(e) => setForm({ ...form, until: e.target.value })} error={fieldError(write.error, 'effective_until')} />
             </div>
+            {plansFailed ? <StateMessage state="error" message={`The plans of this HMO did not load. ${hmoMessage(plans.error)}`} onRetry={plans.reload} /> : null}
+            {missing && !plansReady && !plansFailed ? <p className="field__error" role="alert">Wait for the plans to load, then submit.</p> : null}
             {fieldError(write.error, 'hmo_plan_id') ? <p className="field__error" role="alert">{fieldError(write.error, 'hmo_plan_id')}</p> : null}
             {fieldError(write.error, 'clinic_location_id') ? <p className="field__error" role="alert">{fieldError(write.error, 'clinic_location_id')}</p> : null}
           </WriteForm>
@@ -105,6 +113,7 @@ function Row({ doctorId, item: a, reload, onDone }: { doctorId: string; item: Ac
     <Card title={`${name}, from ${a.effective_from}`}>
       <div className="badges"><Badge tone={v?.tone}>{v?.label ?? a.verification_status}</Badge></div>
       <p className="muted">{a.effective_until ? `Until ${a.effective_until}` : 'No end date'}{a.loa_required ? ' · LOA required' : ''}</p>
+      {a.hmo.regulator_not_listed ? <Notice tone="warning">{NOT_ON_REGISTER}</Notice> : null}
       {a.verification_status === 'REJECTED' && a.review_note ? <Notice tone="error">Rejected: {a.review_note}</Notice> : null}
       {!open ? null : confirming ? (
         <WriteForm write={end} label={`End acceptance of ${name}`} submitLabel="End acceptance" danger

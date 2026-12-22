@@ -9,7 +9,7 @@ import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, Tex
 import { api, ApiError, fieldError, unwrap } from '@/lib/api';
 import type { ClinicDetail } from '@/lib/clinics';
 import { DOCUMENT_TYPES, SCAN } from '@/lib/hmo-documents';
-import { hmoMessage, orNull, VERIFICATION, type Accreditation } from '@/lib/hmos';
+import { hmoMessage, NOT_ON_REGISTER, orNull, VERIFICATION, type Accreditation } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
 
 export default function ClinicAccreditations() {
@@ -111,6 +111,7 @@ function Item({ path, item: a, reload, onDone }: { path: { clinicId: string; loc
   return (
     <Card title={`${a.hmo.name}, from ${a.effective_from}`}>
       <div className="badges"><Badge tone={v?.tone}>{v?.label ?? a.verification_status}</Badge></div>
+      {a.hmo.regulator_not_listed ? <Notice tone="warning">{NOT_ON_REGISTER}</Notice> : null}
       <p className="muted">{a.accreditation_reference ? `Reference ${a.accreditation_reference} · ` : ''}{a.effective_until ? `Until ${a.effective_until}` : 'No end date'}</p>
       {a.rejection_reason ? <Notice tone="error">Rejected: {a.rejection_reason}</Notice> : null}
       {a.documents.length > 0 ? (

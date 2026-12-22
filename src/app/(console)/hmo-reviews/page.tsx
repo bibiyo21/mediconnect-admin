@@ -6,7 +6,7 @@ import { type Outcome } from '@/components/hmo';
 import { ReviewActions } from '@/components/hmo-review';
 import { Badge, Card, Notice, PageHeader, Pagination, SelectField, StateMessage } from '@/components/ui';
 import { api, unwrap } from '@/lib/api';
-import { hmoMessage, VERIFICATION, type Acceptance, type Accreditation } from '@/lib/hmos';
+import { hmoMessage, NOT_ON_REGISTER, VERIFICATION, type Acceptance, type Accreditation } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
 
 type Meta = { page: number; last_page: number; total: number };
@@ -56,6 +56,7 @@ function AccreditationRow({ item: a }: { item: Accreditation }) {
   return (
     <Card title={`${a.hmo.name} accreditation`}>
       <div className="badges"><Badge tone={v?.tone}>{v?.label ?? a.verification_status}</Badge></div>
+      {a.hmo.regulator_not_listed ? <Notice tone="warning">{NOT_ON_REGISTER}</Notice> : null}
       <p>{a.clinic_name} · {a.location_name}</p>
       <p className="muted">From {a.effective_from}{a.effective_until ? ` to ${a.effective_until}` : ''} · {a.documents.length} {a.documents.length === 1 ? 'document' : 'documents'}</p>
       <p><Link href={`/hmo-reviews/accreditations/${a.id}`}>Open the {a.hmo.name} accreditation from {a.effective_from}</Link></p>
@@ -72,6 +73,7 @@ function AcceptanceRow({ item: a, onDone, reload }: { item: Acceptance; onDone: 
   return (
     <Card title={`${name} · ${a.hmo.name}`}>
       <div className="badges"><Badge tone={v?.tone}>{v?.label ?? a.verification_status}</Badge>{a.expired ? <Badge>Past end date</Badge> : null}</div>
+      {a.hmo.regulator_not_listed ? <Notice tone="warning">{NOT_ON_REGISTER}</Notice> : null}
       <dl className="details">
         <dt>Plan</dt><dd>{a.plan?.name || 'All plans'}</dd>
         <dt>Clinic</dt><dd>{a.clinic_name ? `${a.clinic_name} · ${a.location_name}` : 'No clinic location'}</dd>
