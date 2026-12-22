@@ -15,7 +15,7 @@ export default function Imports() {
   const [page, setPage] = useState(1);
   const { data, error, loading, reload } = useLoad(async () => {
     const result = await api.GET('/admin/hmos/imports', { params: { query: { page, per_page: 25 } } });
-    return { rows: unwrap(result) as unknown as ImportBatch[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
+    return { rows: unwrap(result) as ImportBatch[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
   }, [page]);
 
   return (
@@ -61,7 +61,7 @@ function Upload({ onStaged }: { onStaged: () => void }) {
     // The server has no Idempotency-Key here: it recognises the same file and answers 200 with the import it already has, so sending again is safe.
     void write.send('import-upload', body, async (_key, data) => {
       const result = await api.POST('/admin/hmos/imports', { body: data as never, bodySerializer: (b) => b as unknown as FormData });
-      return { batch: unwrap(result) as unknown as ImportBatch, created: result.response.status === 201 };
+      return { batch: unwrap(result) as ImportBatch, created: result.response.status === 201 };
     }, {
       onDone: ({ batch, created }) => {
         if (created) return router.push(`/hmos/imports/${batch.id}`);

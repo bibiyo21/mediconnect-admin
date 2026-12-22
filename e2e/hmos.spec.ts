@@ -215,6 +215,33 @@ test('register upload: needs a file and a date, then opens the staged import', a
   await expect(page.getByRole('heading', { level: 1, name: 'Review import' })).toBeVisible({ timeout: 60_000 });
 });
 
+test('register review: a changed organization is refused, read again and approved at its new version', async ({ page }) => {
+  await mockImports(page);
+  let version = 'a'.repeat(64);
+  const changed = () => ({
+    ...record, diff_type: 'CHANGED',
+    current: { id: BATCH, name: 'Sample Care', legal_name: 'Sample Care Inc.', license_number: null, regulatory_status: 'UNKNOWN', verification_status: 'VERIFIED', status: 'ACTIVE', version },
+  });
+  const sent: Request[] = [];
+  await page.route(/\/records(\?.*)?$/, (r) => r.fulfill(ok([changed()])));
+  await page.route(/\/decision$/, (r) => {
+    sent.push(r.request());
+    if (sent.length > 1) return r.fulfill(ok({ ...changed(), review_decision: 'APPROVE' }));
+    version = 'b'.repeat(64);
+    return r.fulfill(json(409, { success: false, message: 'The organization changed after you loaded this row. Load it again and decide.', errors: {}, code: 'INVALID_STATE_TRANSITION', reason_code: 'organization_changed', request_id: null }));
+  });
+  await page.goto(`/hmos/imports/${BATCH}`);
+  const approve = page.getByRole('button', { name: 'Approve' });
+  const reread = page.waitForResponse(/\/records\?/);
+  await approve.click({ timeout: 60_000 });
+  await expect(page.getByText('The import has been read again.')).toBeVisible();
+  await reread;
+  await clean(page);
+  await approve.click();
+  await expect(approve).toHaveAttribute('aria-pressed', 'true');
+  expect(sent.map((r) => r.postDataJSON().organization_version)).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+});
+
 test('register review: decide a row, then apply with step-up', async ({ page }) => {
   await mockImports(page);
   const sent: Request[] = [];

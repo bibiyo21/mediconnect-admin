@@ -17,14 +17,14 @@ export default function ImportReview() {
   const [diff, setDiff] = useState('');
   const [decision, setDecision] = useState('');
   const [page, setPage] = useState(1);
-  const batch = useLoad(async () => unwrap(await api.GET('/admin/hmos/imports/{id}', { params: { path: { id } } })) as unknown as ImportBatch, [id]);
+  const batch = useLoad(async () => unwrap(await api.GET('/admin/hmos/imports/{id}', { params: { path: { id } } })) as ImportBatch, [id]);
   const records = useLoad(async () => {
     const result = await api.GET('/admin/hmos/imports/{id}/records', { params: { path: { id }, query: {
       page, per_page: 25,
       ...(diff ? { diff_type: diff as Diff } : {}),
       ...(decision ? { review_decision: decision as 'PENDING' } : {}),
     } } });
-    return { rows: unwrap(result) as unknown as ImportRecord[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
+    return { rows: unwrap(result), meta: (result.data as { meta?: Meta } | undefined)?.meta };
   }, [id, diff, decision, page]);
 
   const reloadAll = () => { batch.reload(); records.reload(); };
@@ -76,15 +76,17 @@ export default function ImportReview() {
 function Row({ batchId, record, open, onRefused, onCheck }: { batchId: string; record: ImportRecord; open: boolean; onRefused: (e: unknown) => void; onCheck: () => void }) {
   const write = useHmoWrite();
   // The answer to a decision is the row itself, so the list is not read again for each one.
-  const [saved, setSaved] = useState<ImportRecord | null>(null);
-  const r = saved ?? record;
+  // It is kept only until the rows are read again, so a newer version of the organization is never hidden.
+  const [saved, setSaved] = useState<{ from: ImportRecord; row: ImportRecord } | null>(null);
+  const r = saved?.from === record ? saved.row : record;
   const title = `${r.row_number === null ? 'Not in this file' : `Row ${r.row_number}`}: ${r.proposed.name}`;
   const { messages, blocked } = rowErrors(r);
 
   const decide = (decision: 'APPROVE' | 'REJECT' | 'DEFER') =>
-    void write.send(`decide:${r.id}`, { decision }, async (key, body) =>
-      unwrap(await api.POST('/admin/hmos/imports/{id}/records/{recordId}/decision', { params: { path: { id: batchId, recordId: r.id }, header: { 'Idempotency-Key': key } }, body })) as unknown as ImportRecord,
-    { onDone: setSaved, onRefused });
+    // An approval names the version of the organization on screen, so the server refuses one that changed since.
+    void write.send(`decide:${r.id}`, { decision, ...(decision === 'APPROVE' && r.current ? { organization_version: r.current.version } : {}) }, async (key, body) =>
+      unwrap(await api.POST('/admin/hmos/imports/{id}/records/{recordId}/decision', { params: { path: { id: batchId, recordId: r.id }, header: { 'Idempotency-Key': key } }, body })),
+    { onDone: (row) => setSaved({ from: record, row }), onRefused });
 
   return (
     <Card title={title}>
@@ -163,7 +165,7 @@ function Finish({ batch, onRefused, onCheck, onDone }: { batch: ImportBatch; onR
         onSubmit={() => void write.send('import-apply', {}, async (key) =>
           unwrap(await api.POST('/admin/hmos/imports/{id}/apply', { params: { path, header: { 'Idempotency-Key': key } } })),
         { onDone: () => onDone('The import was applied.'), onRefused })}>
-        <p>Every approved row is written to the directory, all or nothing. Rejected and deferred rows are left out. This cannot be undone here.</p>
+        <p>Every approved row is written to the directory, all or nothing. Rejected rows are left out. A deferred row has to be approved or rejected first. This cannot be undone here.</p>
         <Tally batch={batch} />
       </WriteForm>
     </Card>
@@ -182,13 +184,13 @@ function Finish({ batch, onRefused, onCheck, onDone }: { batch: ImportBatch; onR
 /** Read when the confirmation opens. Unchanged rows cannot be decided, so they always count as pending and are taken out. */
 function Tally({ batch }: { batch: ImportBatch }) {
   const { data, error } = useLoad(async () => {
-    const count = async (review_decision: 'APPROVE' | 'PENDING') => {
+    const count = async (review_decision: 'APPROVE' | 'PENDING' | 'DEFER') => {
       const result = await api.GET('/admin/hmos/imports/{id}/records', { params: { path: { id: batch.id }, query: { review_decision, per_page: 1 } } });
       unwrap(result);
       return (result.data as unknown as { meta: Meta }).meta.total;
     };
-    const [approved, pending] = await Promise.all([count('APPROVE'), count('PENDING')]);
-    return { approved, undecided: pending - batch.counts.unchanged };
+    const [approved, pending, deferred] = await Promise.all([count('APPROVE'), count('PENDING'), count('DEFER')]);
+    return { approved, undecided: pending - batch.counts.unchanged + deferred };
   }, [batch.id]);
 
   if (error) return <Notice tone="warning">The decisions could not be counted. The server still refuses to apply while a row is undecided.</Notice>;
@@ -196,7 +198,7 @@ function Tally({ batch }: { batch: ImportBatch }) {
   return (
     <>
       <p><strong>{data.approved}</strong> {data.approved === 1 ? 'row is' : 'rows are'} approved.</p>
-      {data.undecided > 0 ? <Notice tone="warning">{data.undecided} new, changed or removed {data.undecided === 1 ? 'row is' : 'rows are'} still undecided. Decide every one before applying.</Notice> : null}
+      {data.undecided > 0 ? <Notice tone="warning">{data.undecided} new, changed or removed {data.undecided === 1 ? 'row is' : 'rows are'} still undecided or deferred. Approve or reject every one before applying.</Notice> : null}
     </>
   );
 }

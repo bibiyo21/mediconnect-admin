@@ -52,17 +52,21 @@ export const SUBMISSION_STATUS: Record<string, string> = {
   REJECTED: 'Rejected',
 };
 
+/** The register row now names an organization, and the decision was sent without its version (422). */
+const versionRequired = (error: unknown) => error instanceof ApiError && error.status === 422 && Boolean(error.errors.organization_version);
+
 /** The API's own words for a refusal about a conflict of interest; otherwise the usual safe message. */
 export function hmoMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 403 && error.message.startsWith('Somebody else')) return error.message;
   // A 409 can carry the current status as a field error; the message is the sentence meant for people.
   if (error instanceof ApiError && error.status === 409) return error.message;
+  if (versionRequired(error)) return 'This row was out of date. Check what the directory holds now, then decide again.';
   return userMessage(error);
 }
 
 /** The server said the record is gone or changed. "Still in progress" is also a 409, but the outcome is not known yet. */
 export function isRefusal(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 404 || error.status === 409) && !outcomeUnknown(error);
+  return versionRequired(error) || (error instanceof ApiError && (error.status === 404 || error.status === 409) && !outcomeUnknown(error));
 }
 
 /** The chosen organization stays among the options when a new search no longer finds it, so the select shows what will be sent. */
@@ -115,6 +119,7 @@ const ROW_ERRORS: Record<string, string> = {
   license_too_long: 'The licence number is too long.',
   ambiguous_match: 'More than one organization matches this row.',
   duplicate_in_file: 'Another row in the file points to the same organization, legal name or licence number.',
+  organization_rejected: 'This organization is rejected in the directory, and an import cannot verify it again. Reject or defer this row. To bring it back, change it in the directory, then abandon this import and upload the file again.',
   matched_through_merge: 'This matched an organization that was merged away. It points to the one it became and changes nothing.',
 };
 

@@ -81,3 +81,16 @@ describe('rowErrors', () => {
     expect(rowErrors({ validation_errors: ['matched_through_merge', 'duplicate_in_file'] }).blocked).toBe(true);
   });
 });
+
+describe('register import refusals', () => {
+  it('reads the row again when an approval was sent without the organization version', () => {
+    const error = new ApiError(422, { message: 'x', code: 'VALIDATION_FAILED', errors: { organization_version: ['Send the version.'] } });
+    expect(isRefusal(error)).toBe(true);
+    expect(hmoMessage(error)).toBe('This row was out of date. Check what the directory holds now, then decide again.');
+    expect(isRefusal(new ApiError(422, { message: 'x', code: 'VALIDATION_FAILED', errors: { reason: ['Required.'] } }))).toBe(false);
+  });
+
+  it('blocks approval of a rejected organization', () => {
+    expect(rowErrors({ validation_errors: ['organization_rejected'] }).blocked).toBe(true);
+  });
+});
