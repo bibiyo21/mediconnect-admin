@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { RefundRequests, useRefundActions, type RefundActionsApi } from '@/components/refund-actions';
 import { useStepUp } from '@/components/StepUp';
 import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, newIdempotencyKey, prepareWrites, StepUpCancelled, unwrap, userMessage } from '@/lib/api';
 import {
-  CANCELLED_BY, CANCEL_REASONS, ELIGIBILITY, STATUS,
-  formatMoney, hasNoUsableAmount, isSetAside, outcomeUnknown, refundName, refundWhy, whyNotDecidable, type Refund, type RefundStatus,
+  CANCELLED_BY, CANCEL_REASONS, ELIGIBILITY, REVIEW_REASONS, STATUS,
+  formatMoney, formatReported, hasNoUsableAmount, isSetAside, outcomeUnknown, refundName, refundWhy, statusOf, whyNotDecidable, type Refund, type RefundStatus,
 } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
 
@@ -19,10 +20,28 @@ type Outcome = { tone: 'success' | 'warning' | 'error'; text: string };
 
 const ref = (refund: Refund) => refund.id.slice(-6);
 
+/** A status, or one of the two server filters that span statuses. */
+type View = RefundStatus | 'needs_review' | 'outside_books';
+type Meta = { page: number; last_page: number; total: number; needs_review_count?: number };
+
+const EMPTY_TEXT = {
+  needs_review: 'No refunds need review.',
+  outside_books: 'No refunds differ from the payment provider\'s statement.',
+};
+// The contract types these as booleans; the server accepts 1, not "true".
+const ON = 1 as unknown as boolean;
+
 /** Refunds wait here until a second person approves or rejects them (D-10b, D-10d). */
-export default function Refunds() {
+export default function RefundsPage() {
+  return <Suspense><Refunds /></Suspense>;
+}
+
+function Refunds() {
   const runWithStepUp = useStepUp();
-  const [status, setStatus] = useState<RefundStatus>('REQUESTED');
+  const query = useSearchParams();
+  // A review notice links here with the refund it is about.
+  const wanted = query.get('refund');
+  const [view, setView] = useState<View>(query.get('view') === 'needs_review' ? 'needs_review' : 'REQUESTED');
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<Open | null>(null);
   const [pending, setPending] = useState<Record<string, Pending>>({});
@@ -35,12 +54,13 @@ export default function Refunds() {
   const outcomeBox = useRef<HTMLDivElement>(null);
 
   const { data, error: loadError, loading, reload } = useLoad(async () => {
-    const result = await api.GET('/admin/refunds', { params: { query: { status, page, per_page: 25 } } });
+    const filter = view === 'needs_review' ? { needs_review: ON } : view === 'outside_books' ? { outside_books: ON } : { status: view };
+    const result = await api.GET('/admin/refunds', { params: { query: { ...filter, page, per_page: 25 } } });
     const rows = unwrap(result);
     // A list read that shows a refund as decided settles any unanswered attempt on it.
     setPending((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !rows.some((r) => r.id === id && r.status !== 'REQUESTED'))));
-    return { rows, meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
-  }, [status, page]);
+    return { rows, meta: (result.data as { meta?: Meta } | undefined)?.meta };
+  }, [view, page]);
 
   useEffect(() => {
     if (open && !dialog.current?.open) dialog.current?.showModal();
@@ -52,6 +72,25 @@ export default function Refunds() {
     finish: (result) => { setOutcome(result); reload(); },
     reload: () => reload(),
   });
+
+  const needsReview = data?.meta?.needs_review_count;
+
+  // Once: move to the refund the link named, when its card arrives.
+  const found = useRef(false);
+  useEffect(() => {
+    if (!wanted || found.current || !data) return;
+    const card = document.getElementById(`refund-${wanted}`);
+    if (card) {
+      found.current = true;
+      card.focus();
+    }
+  }, [wanted, data]);
+
+  const show = (next: View) => {
+    setView(next);
+    setPage(1);
+    setOutcome(null);
+  };
 
   // The card that was acted on may be gone, so focus follows the result.
   useEffect(() => {
@@ -128,7 +167,7 @@ export default function Refunds() {
   const unknown = open ? pending[open.refund.id] : undefined;
   const rows = data?.rows ?? [];
   // A decision with no answer whose refund has left the list: it can no longer be retried from a card.
-  const gone = status === 'REQUESTED' && page === 1 && data && !loading ? Object.keys(pending).filter((id) => !rows.some((r) => r.id === id)) : [];
+  const gone = view === 'REQUESTED' && page === 1 && data && !loading ? Object.keys(pending).filter((id) => !rows.some((r) => r.id === id)) : [];
 
   return (
     <>
@@ -140,18 +179,32 @@ export default function Refunds() {
         {actions.unanswered}
       </div>
 
+      {needsReview && view !== 'needs_review' ? (
+        <Notice tone="warning">
+          <p>{needsReview === 1 ? '1 refund needs review.' : `${needsReview} refunds need review.`}</p>
+          <div className="row-actions"><Button variant="secondary" onClick={() => show('needs_review')}>Show refunds that need review</Button></div>
+        </Notice>
+      ) : null}
+      {wanted && view === 'needs_review' && data && !loading && !rows.some((r) => r.id === wanted) ? (
+        <Notice tone="info">The refund from your notification is not on this page. It may already be settled, or be on another page.</Notice>
+      ) : null}
+
       <div className="filters">
-        <SelectField label="Status" value={status} onChange={(e) => { setStatus(e.target.value as RefundStatus); setPage(1); setOutcome(null); }}>
+        <SelectField label="Show" value={view} onChange={(e) => show(e.target.value as View)}>
+          <option value="needs_review">{needsReview === undefined ? 'Needs review' : `Needs review (${needsReview})`}</option>
           {Object.entries(STATUS).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
+          <option value="outside_books">Differs from the provider&apos;s statement</option>
         </SelectField>
         <Button variant="secondary" onClick={reload} loading={loading && Boolean(data)}>Refresh</Button>
       </div>
 
       {loading && !data ? <StateMessage state="loading" message="Loading refunds" /> : null}
       {loadError ? <StateMessage state="error" message={userMessage(loadError)} onRetry={reload} /> : null}
-      {!loadError && data && rows.length === 0 ? <StateMessage state="empty" message={`No refunds with the status "${STATUS[status].label}".`} /> : null}
+      {!loadError && data && rows.length === 0 ? <StateMessage state="empty" message={view === 'needs_review' || view === 'outside_books' ? EMPTY_TEXT[view] : `No refunds with the status "${STATUS[view].label}".`} /> : null}
       {!loadError ? rows.map((r) => (
-        <RefundCard key={r.id} refund={r} pending={pending[r.id]} onDecide={start} actions={actions} />
+        <div key={r.id} id={`refund-${r.id}`} tabIndex={-1}>
+          <RefundCard refund={r} pending={pending[r.id]} onDecide={start} actions={actions} />
+        </div>
       )) : null}
       {!loadError && data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
 
@@ -231,21 +284,30 @@ function RefundCard({ refund, pending, onDecide, actions }: { refund: Refund; pe
   const kept = setAside && refund.status === 'REQUESTED' && Boolean(refund.decision_note);
   const c = refund.cancellation;
   const decidedAt = refund.approved_at ?? refund.rejected_at;
+  const why = refund.review_reason ? REVIEW_REASONS[refund.review_reason] : null;
+  const flaggedOn = refund.needs_review_at ? `${formatDateTime(refund.needs_review_at)} (Manila)` : '';
+  // These two are about money already moved, so they come before anything that says none was.
+  const overrides = refund.review_reason === 'RETURNED_TWICE' || refund.review_reason === 'REPORTED_AFTER_HANDLED';
   return (
     <Card title={zero ? `Refund with no usable amount (${ref(refund)})` : `${money} refund (${ref(refund)})`}>
       <div className="badges">
-        <Badge tone={STATUS[refund.status].tone}>{STATUS[refund.status].label}</Badge>
-        {refund.needs_review_at ? <Badge tone="error">Needs manual review</Badge> : null}
+        <Badge tone={statusOf(refund).tone}>{statusOf(refund).label}</Badge>
+        {refund.needs_review_at ? <Badge tone="error">{why ? `Needs review: ${why.label}` : 'Needs manual review'}</Badge> : null}
       </div>
-      {refund.status === 'FAILED' ? (
+      {overrides && why ? (
+        <Notice tone="error">Flagged on {flaggedOn}. {why.text}</Notice>
+      ) : refund.status === 'FAILED' && !refund.handled_outside_at ? (
         <Notice tone="error">
           The payment provider refused this refund. No money has been returned.{' '}
           {refund.available_actions.length > 0 ? 'Two Finance people can send it again, or record a return made another way.' : 'Follow it up with the provider.'}
+          {why && refund.review_reason !== 'REFUSED' ? ` ${why.text}` : ''}
         </Notice>
       ) : kept ? (
         <Notice tone="warning">
           A rejection was recorded{refund.needs_review_at ? ` on ${formatDateTime(refund.needs_review_at)} (Manila)` : ''}. This money is kept in the queue and has not been returned. Note: {refund.decision_note}
         </Notice>
+      ) : refund.needs_review_at && why ? (
+        <Notice tone="warning">Flagged on {flaggedOn}. {why.text}</Notice>
       ) : refund.needs_review_at && refund.returned_manually_at ? (
         <Notice tone="warning">Flagged for review on {formatDateTime(refund.needs_review_at)} (Manila), after it was recorded as returned by hand. Check with the payment provider that it did not also return this money.</Notice>
       ) : refund.needs_review_at ? (
@@ -263,6 +325,9 @@ function RefundCard({ refund, pending, onDecide, actions }: { refund: Refund; pe
             <dt>Amount paid</dt><dd>{formatMoney(refund.captured_amount)}</dd>
           </>
         )}
+        {refund.provider_reported ? <><dt>Amount the provider reported</dt><dd>{formatReported(refund.provider_reported)}</dd></> : null}
+        {refund.outside_books ? <><dt>Not in MediConnect&apos;s books</dt><dd>{formatReported(refund.outside_books)}</dd></> : null}
+        {refund.handled_outside_at ? <><dt>Handled outside MediConnect, recorded</dt><dd>{formatDateTime(refund.handled_outside_at)} (Manila)</dd></> : null}
         {refund.refund_percent !== null ? <><dt>Doctor cancellation refund rate</dt><dd>{refund.refund_percent}%</dd></> : null}
         <dt>Why a refund</dt><dd>{refundWhy(refund)}</dd>
         <dt>Requested</dt><dd>{formatDateTime(refund.requested_at)} (Manila)</dd>

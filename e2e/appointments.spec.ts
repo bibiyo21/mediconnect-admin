@@ -473,3 +473,12 @@ test('complete: unknown outcome retries with the same key', async ({ page }) => 
   expect(sent[1].headers()['idempotency-key']).toBe(sent[0].headers()['idempotency-key']);
   expect(sent[1].postData()).toBe(sent[0].postData());
 });
+
+test('complete: an online visit is completed by ending its consultation', async ({ page }) => {
+  await openCompletable(page, () => ({ ...error(409, 'INVALID_STATE_TRANSITION'), body: JSON.stringify({ success: false, message: 'x', code: 'INVALID_STATE_TRANSITION', reason_code: 'end_consultation', errors: { current_status: ['IN_PROGRESS'] }, request_id: null }) }));
+  await sendComplete(page);
+  await expect(page.getByText('when the doctor ends the consultation')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});

@@ -6,23 +6,9 @@ export type RefundStatus = Refund['status'];
 type Cancellation = NonNullable<Refund['cancellation']>;
 type ActionKind = Refund['available_actions'][number];
 
-/** One two-person request on a refund (D-10e, D-10f). The contract types `actions` as `unknown[]`, so the fields are written here from the backend's RefundResource; replace when the contract types them. */
-export interface RefundAction {
-  id: string;
-  action: ActionKind;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
-  reason: string;
-  method: keyof typeof METHODS | null;
-  reference: string | null;
-  returned_on: string | null;
-  proof_scan_status: string | null;
-  requested_by: string;
-  requested_at: string;
-  decided_by: string | null;
-  decided_at: string | null;
-  decision_note: string | null;
-  can_approve: boolean;
-}
+/** One two-person request on a refund (D-10e, D-10f, D-10g). */
+export type RefundAction = Refund['actions'][number];
+export type ReviewReason = NonNullable<Refund['review_reason']>;
 
 type Tone = 'neutral' | 'success' | 'warning' | 'error' | 'info';
 
@@ -49,6 +35,31 @@ export const ACTIONS: Record<ActionKind, { name: string; ask: string; effect: st
     name: 'Manual return', ask: 'Record a manual return',
     effect: 'Records that the full amount was already sent back another way. Attach proof of the transfer.',
   },
+  HANDLED_OUTSIDE: {
+    name: 'Handled outside', ask: 'Record it as handled outside',
+    effect: 'Only records what was already settled outside MediConnect. It moves no money, sends nothing to the payment provider and changes no balance.',
+  },
+};
+
+/** `method` is free text in the contract; an unknown one is shown as it is. */
+export const methodName = (method: string) => (METHODS as Record<string, string>)[method] ?? method;
+
+/** Why the server flagged a refund (`review_reason`). */
+export const REVIEW_REASONS: Record<ReviewReason, { label: string; text: string }> = {
+  RETURNED_TWICE: {
+    label: 'Returned more than once',
+    text: 'The money appears to have gone back more than once. The books record one return. Settle the rest outside MediConnect, then record that here.',
+  },
+  UNCONFIRMED: { label: 'Not confirmed in time', text: 'The payment provider has not confirmed this refund in time. Check with the provider whether the money was returned.' },
+  REFUSED: { label: 'Refused by the provider', text: 'The payment provider refused this refund. No money has been returned.' },
+  PROVIDER_NOT_CONFIGURED: { label: 'Provider not set up', text: 'The payment provider for this payment is not set up, so nothing can be sent to it.' },
+  DOCTOR_ALREADY_PAID: { label: 'Held back: doctor payout', text: 'The doctor\'s share may already be in a payout, so this refund was held back. Check the payout.' },
+  DOCTOR_PAYABLE_NEGATIVE: { label: 'Doctor balance below zero', text: 'This refund left the doctor\'s balance below zero. The balance must be reconciled.' },
+  REJECTION_RECORDED: { label: 'Rejection recorded', text: 'A rejection was recorded. The money has not been returned.' },
+  REPORTED_AFTER_HANDLED: {
+    label: 'Reported again after it was handled',
+    text: 'The payment provider reported money again for an entry already handled outside MediConnect. Nothing was booked. Check with the provider.',
+  },
 };
 
 export const METHODS = { BANK_TRANSFER: 'Bank transfer', E_WALLET: 'E-wallet', CASH: 'Cash', CHECK: 'Check', OTHER: 'Other' } as const;
@@ -68,7 +79,12 @@ export const ACTION_REFUSALS: Record<string, string> = {
   proof_not_available: 'The proof has not passed the malware scan.',
   already_decided: 'This request was already decided.',
   payment_not_refundable: 'The payment can no longer be handled here.',
+  amount_reported: 'The payment provider has named an amount for this entry, so it cannot be closed.',
+  requester_not_eligible: 'The person who made this request may no longer ask for it. Reject it, and let someone else ask again.',
+  new_return: 'Another return appeared. Reject this request and ask again.',
 };
+
+export const PROOF_MAX_BYTES = 10 * 1024 * 1024;
 
 /** What a proof's scan state means for Finance; a clean one needs no words. */
 export function scanProblem(status: string | null): string | null {
@@ -103,6 +119,9 @@ export const refundName = (refund: Refund) => (hasNoUsableAmount(refund) ? 'refu
 /** Why the server offers no decision (`can_decide` false on a waiting refund). The server decides; this only words it. */
 export function whyNotDecidable(refund: Refund): string {
   if (hasNoUsableAmount(refund)) {
+    if (refund.provider_reported) {
+      return 'The payment provider named an amount that cannot be booked, so it cannot be approved, rejected or closed. Settle it outside MediConnect; two Finance people can then record that.';
+    }
     return 'The payment provider reported no usable amount, so there is no sum to return. It cannot be approved or rejected. Check the payment with the payment provider; two Finance people can then close it.';
   }
   return isSetAside(refund) || refund.reason_code === 'PATIENT_CANCELLATION' || refund.reason_code === 'DOCTOR_CANCELLATION'
@@ -132,6 +151,14 @@ export const ELIGIBILITY: Record<NonNullable<Cancellation['refund_eligibility']>
 export function formatMoney({ amount, currency }: Refund['amount']): string {
   return new Intl.NumberFormat('en-PH', { style: 'currency', currency }).format(amount / 100);
 }
+
+/** An amount the provider named. Another currency may not count in hundredths, so it is shown as received. */
+export const formatReported = (money: Refund['amount']) =>
+  money.currency === 'PHP' ? formatMoney(money) : `${money.amount} ${money.currency} (in the currency's smallest unit)`;
+
+/** A closed entry that Finance settled elsewhere is not one with "no money". */
+export const statusOf = (refund: Pick<Refund, 'status' | 'handled_outside_at'>) =>
+  refund.status === 'CLOSED' && refund.handled_outside_at ? { label: 'Closed, handled outside', tone: STATUS.CLOSED.tone } : STATUS[refund.status];
 
 /** The request may or may not have been applied: keep its Idempotency-Key and only ever resend the same decision. */
 export function outcomeUnknown(error: unknown): boolean {

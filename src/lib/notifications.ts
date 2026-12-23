@@ -2,8 +2,8 @@
  * The signed-in person's own inbox. Title and body are the server's generic text (CLAUDE.md §18.3) and are
  * shown as they come. Held in component state only: nothing is stored in the browser.
  *
- * No notice links anywhere yet: approval notices are generic (the Approvals page lists them), and visit and payout notices
- * are about the person's own visits or earnings, which are not console screens.
+ * Only the refund review notice links anywhere: approval notices are generic (the Approvals page lists them), and visit and
+ * payout notices are about the person's own visits or earnings, which are not console screens.
  */
 import type { components } from '@mediconnect/api-client';
 import { api, prepareWrites, unwrap } from './api';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasNoUsableAmount, isSetAside, refundName, refundWhy, scanProblem, whyNotDecidable, ACTION_REFUSALS, REFUND_REASONS, STATUS, type Refund } from '../src/lib/refunds';
+import { formatReported, hasNoUsableAmount, isSetAside, statusOf, PROOF_MAX_BYTES, refundName, refundWhy, scanProblem, whyNotDecidable, ACTION_REFUSALS, REFUND_REASONS, STATUS, type Refund } from '../src/lib/refunds';
 
 const refund = (extra: Partial<Refund> = {}) =>
   ({ reason_code: 'SERVICE_ISSUE', system_note: null, amount: { amount: 45_000, currency: 'PHP' }, ...extra }) as Refund;
@@ -33,7 +33,7 @@ describe('two-person actions (D-10e, D-10f)', () => {
   });
 
   it('every new 409 reason_code has a plain message', () => {
-    for (const code of ['not_applicable', 'action_pending', 'amount_received', 'provider_has_refund', 'proof_not_available']) {
+    for (const code of ['not_applicable', 'action_pending', 'amount_received', 'provider_has_refund', 'proof_not_available', 'amount_reported', 'requester_not_eligible', 'new_return']) {
       expect(ACTION_REFUSALS[code]).toBeTruthy();
     }
   });
@@ -44,5 +44,26 @@ describe('two-person actions (D-10e, D-10f)', () => {
     expect(scanProblem('PENDING_SCAN')).toContain('still being scanned');
     expect(scanProblem('QUARANTINED')).toContain('malware was found');
     expect(scanProblem('SCAN_FAILED')).toContain('could not be scanned');
+  });
+});
+
+describe('review and handled outside (D-10g)', () => {
+  it('a handled entry is not called closed with no money', () => {
+    expect(statusOf({ status: 'CLOSED', handled_outside_at: '2026-12-23T00:00:00Z' }).label).toBe('Closed, handled outside');
+    expect(statusOf({ status: 'CLOSED', handled_outside_at: null }).label).toBe('Closed, no money');
+  });
+
+  it('an amount in another currency is not divided', () => {
+    expect(formatReported({ amount: 12_345, currency: 'PHP' })).toBe('₱123.45');
+    expect(formatReported({ amount: 500, currency: 'JPY' })).toContain('500 JPY');
+  });
+
+  it('a named amount says why a zero entry cannot be closed', () => {
+    const zero = refund({ system_note: 'AMOUNT_MISMATCH', amount: { amount: 0, currency: 'PHP' }, provider_reported: { amount: 1, currency: 'USD' } });
+    expect(whyNotDecidable(zero)).toContain('named an amount');
+  });
+
+  it('the proof limit is the server\'s 10240 KB', () => {
+    expect(PROOF_MAX_BYTES).toBe(10_485_760);
   });
 });

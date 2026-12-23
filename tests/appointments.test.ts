@@ -22,6 +22,11 @@ describe('completeRefusalText', () => {
     expect(completeRefusalText(refusal(409, 'INVALID_STATE_TRANSITION', { current_status: [current] }))).toBe(text);
   });
 
+  it('says an online visit is completed by ending the consultation', () => {
+    const error = new ApiError(409, { message: 'm', code: 'INVALID_STATE_TRANSITION', errors: { current_status: ['IN_PROGRESS'] }, reason_code: 'end_consultation' });
+    expect(completeRefusalText(error)).toContain('when the doctor ends the consultation');
+  });
+
   it('returns null for anything else', () => {
     expect(completeRefusalText(refusal(409, 'INVALID_STATE_TRANSITION'))).toBeNull();
     expect(completeRefusalText(refusal(409, 'INVALID_STATE_TRANSITION', { current_status: ['SOMETHING'] }))).toBeNull();

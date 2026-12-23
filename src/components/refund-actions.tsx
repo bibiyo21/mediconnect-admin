@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * The two-person actions on a refund (D-10e, D-10f): close an entry without an amount, send a refused one again, or
- * record a manual return with proof. The server lists what may be asked (`available_actions`) and who may approve
- * (`can_approve`). The proof file and its name are held in memory only: never in storage, the URL or the console.
+ * The two-person actions on a refund (D-10e, D-10f, D-10g): close an entry without an amount, send a refused one again,
+ * record a manual return with proof, or record what was settled outside MediConnect. The server lists what may be asked (`available_actions`) and who may approve
+ * (`can_approve`) or reject (`can_reject`). The proof file and its name are held in memory only: never in storage, the URL or the console.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useStepUp } from '@/components/StepUp';
@@ -11,7 +11,7 @@ import { Badge, Button, Notice, SelectField, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, StepUpCancelled, unwrap, userMessage } from '@/lib/api';
 import { saveDocument } from '@/lib/hmo-documents';
 import {
-  ACTIONS, ACTION_REFUSALS, ACTION_STATUS, METHODS, formatMoney, refundName, scanProblem, type Refund, type RefundAction,
+  ACTIONS, ACTION_REFUSALS, ACTION_STATUS, METHODS, PROOF_MAX_BYTES, formatMoney, methodName, refundName, scanProblem, type Refund,
 } from '@/lib/refunds';
 import { useGuardedWrite } from '@/lib/useGuardedWrite';
 
@@ -122,6 +122,7 @@ export function useRefundActions({ clear, finish, reload }: { clear: () => void;
 
   const set = (patch: Partial<Fields>) => setFields((f) => ({ ...f, ...patch }));
   const manual = target?.type === 'ask' && target.kind === 'MANUAL_RETURN';
+  const outside = target?.type === 'ask' && target.kind === 'HANDLED_OUTSIDE';
 
   const banner: ReactNode = guard.pending && unanswered && !target ? (
     <Notice tone="warning">
@@ -156,7 +157,13 @@ export function useRefundActions({ clear, finish, reload }: { clear: () => void;
                   {errors.method ? <p className="field__error" role="alert">{errors.method}</p> : null}
                   <TextField label="Transaction reference" maxLength={100} required autoComplete="off" value={fields.reference} error={errors.reference} onChange={(e) => set({ reference: e.target.value })} />
                   <TextField label="Date sent" type="date" max={today()} required value={fields.returnedOn} error={errors.returnedOn} onChange={(e) => set({ returnedOn: e.target.value })} />
-                  <TextField label="Proof (PDF, JPEG or PNG)" type="file" accept="application/pdf,image/jpeg,image/png" required error={errors.proof} onChange={(e) => set({ proof: e.target.files?.[0] ?? null })} />
+                  <TextField label="Proof (PDF, JPEG or PNG, up to 10 MB)" type="file" accept="application/pdf,image/jpeg,image/png" required error={errors.proof} onChange={(e) => set({ proof: e.target.files?.[0] ?? null })} />
+                </>
+              ) : null}
+              {outside ? (
+                <>
+                  <TextField label="Outside record reference" hint="For example a bank or provider reference, or a case number." maxLength={100} required autoComplete="off" value={fields.reference} error={errors.reference} onChange={(e) => set({ reference: e.target.value })} />
+                  <TextField label="Date settled" type="date" max={today()} required value={fields.returnedOn} error={errors.returnedOn} onChange={(e) => set({ returnedOn: e.target.value })} />
                 </>
               ) : null}
               <TextField label="Reason" hint="Kept in the audit log. The patient does not see it." maxLength={500} required value={fields.reason} readOnly={guard.busy} error={errors.reason} onChange={(e) => set({ reason: e.target.value })} />
@@ -183,6 +190,11 @@ function validate(t: Target, f: Fields): Errors {
     if (f.reference.trim().length < 3) errors.reference = 'Give the transaction reference (at least 3 characters).';
     if (!f.returnedOn || f.returnedOn > today()) errors.returnedOn = 'Give the day the money was sent, not in the future.';
     if (!f.proof) errors.proof = 'Attach the proof.';
+    else if (f.proof.size > PROOF_MAX_BYTES) errors.proof = 'This file is over 10 MB. Attach a smaller one.';
+  }
+  if (t.type === 'ask' && t.kind === 'HANDLED_OUTSIDE') {
+    if (f.reference.trim().length < 3) errors.reference = 'Give the outside record reference (at least 3 characters).';
+    if (!f.returnedOn || f.returnedOn > today()) errors.returnedOn = 'Give the day it was settled, not in the future.';
   }
   if (f.reason.trim().length < 5) errors.reason = 'Give a reason of at least 5 characters.';
   return errors;
@@ -199,6 +211,10 @@ function body(t: Target, f: Fields): FormData | { reason: string } {
     data.set('returned_on', f.returnedOn);
     data.set('proof', f.proof);
   }
+  if (t.kind === 'HANDLED_OUTSIDE') {
+    data.set('reference', f.reference.trim());
+    data.set('returned_on', f.returnedOn);
+  }
   return data;
 }
 
@@ -214,7 +230,8 @@ function succeeded(t: Target, refund: Refund): Outcome {
   const what = `${refundName(t.refund)} (${short(t.refund)})`;
   if (t.type === 'ask') return { tone: 'success', text: `Request saved for the ${what}. A different Finance person must approve it. Nothing has moved yet.` };
   if (t.type === 'reject') return { tone: 'success', text: `Rejected the request for the ${what}. Nothing moved.` };
-  if (refund.status === 'CLOSED') return { tone: 'success', text: `Closed the ${what}: no money. The patient can pay again.` };
+  if (t.kind === 'HANDLED_OUTSIDE') return { tone: 'success', text: `Recorded the ${what} as handled outside MediConnect. No money was moved.` };
+  if (refund.status === 'CLOSED') return { tone: 'success', text: `Closed the ${what}: no money. It no longer blocks a new payment.` };
   if (refund.returned_manually_at) return { tone: 'success', text: `Recorded the ${what} as returned another way.` };
   if (refund.status === 'SUCCEEDED') return { tone: 'success', text: `The payment provider confirmed the ${what}.` };
   if (refund.status === 'FAILED') return { tone: 'error', text: `Approved, but the ${what} failed again. No money has been returned.` };
@@ -226,7 +243,7 @@ export function RefundRequests({ refund, actions }: { refund: Refund; actions: R
   const runWithStepUp = useStepUp();
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const rows = refund.actions as RefundAction[];
+  const rows = refund.actions;
   if (rows.length === 0 && refund.available_actions.length === 0) return null;
 
   const download = async (actionId: string) => {
@@ -240,7 +257,10 @@ export function RefundRequests({ refund, actions }: { refund: Refund; actions: R
       });
       saveDocument(blob, `refund-proof-${actionId}`);
     } catch (e) {
-      setDownloadError(e instanceof ApiError && e.reasonCode === 'proof_not_available' ? `${ACTION_REFUSALS.proof_not_available} Refresh the list.` : userMessage(e));
+      if (e instanceof ApiError && e.reasonCode === 'proof_not_available') setDownloadError(`${ACTION_REFUSALS.proof_not_available} Refresh the list.`);
+      else if (e instanceof ApiError && e.status === 403 && e.code !== 'STEP_UP_REQUIRED') {
+        setDownloadError('You cannot open this proof. You are connected to the booking or the money, or your access changed. Another Finance person must check it.');
+      } else setDownloadError(userMessage(e));
     } finally {
       setDownloading(null);
     }
@@ -261,20 +281,20 @@ export function RefundRequests({ refund, actions }: { refund: Refund; actions: R
               <dt>Reason</dt><dd>{a.reason}</dd>
               <dt>Asked</dt><dd>{formatDateTime(a.requested_at)} (Manila)</dd>
               <dt>Asked by (account ID)</dt><dd className="mono">{a.requested_by}</dd>
-              {a.method ? <><dt>Method</dt><dd>{METHODS[a.method]}</dd></> : null}
+              {a.method ? <><dt>Method</dt><dd>{methodName(a.method)}</dd></> : null}
               {a.reference ? <><dt>Reference</dt><dd>{a.reference}</dd></> : null}
-              {a.returned_on ? <><dt>Date sent</dt><dd>{a.returned_on}</dd></> : null}
+              {a.returned_on ? <><dt>{a.action === 'HANDLED_OUTSIDE' ? 'Date settled' : 'Date sent'}</dt><dd>{a.returned_on}</dd></> : null}
               {a.proof_scan_status === 'CLEAN' ? <><dt>Proof</dt><dd>Scanned, clean</dd></> : null}
               {a.decided_at ? <><dt>Decided</dt><dd>{formatDateTime(a.decided_at)} (Manila)</dd></> : null}
               {a.decision_note ? <><dt>Decision reason</dt><dd>{a.decision_note}</dd></> : null}
             </dl>
             {problem ? <Notice tone={a.proof_scan_status === 'PENDING_SCAN' ? 'warning' : 'error'}>{problem}</Notice> : null}
-            {a.status === 'PENDING' && !a.can_approve && !problem ? <p className="muted">A different Finance person must approve this: you made the request, or you are connected to the money.</p> : null}
+            {a.status === 'PENDING' && !a.can_approve && (!problem || !a.can_reject) ? <p className="muted">A different Finance person must approve this: you made the request, or you are connected to the money.</p> : null}
             <div className="row-actions">
               {a.status === 'PENDING' && a.can_approve ? (
                 <Button disabled={actions.blocked} onClick={() => actions.start({ refund, type: 'approve', kind: a.action, actionId: a.id })} aria-label={`Approve request: ${name} (${short(refund)})`}>Approve request</Button>
               ) : null}
-              {a.status === 'PENDING' ? (
+              {a.status === 'PENDING' && a.can_reject ? (
                 <Button variant="danger" disabled={actions.blocked} onClick={() => actions.start({ refund, type: 'reject', kind: a.action, actionId: a.id })} aria-label={`Reject request: ${name} (${short(refund)})`}>Reject request</Button>
               ) : null}
               {a.proof_scan_status === 'CLEAN' ? (

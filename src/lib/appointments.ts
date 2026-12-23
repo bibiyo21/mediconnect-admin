@@ -43,6 +43,7 @@ export const canComplete = (a: Pick<AppointmentDetail, 'allowed_actions'> | null
  */
 export function completeRefusalText(error: unknown): string | null {
   if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'INVALID_STATE_TRANSITION') return null;
+  if (error.reasonCode === 'end_consultation') return 'This is an online visit. It is completed when the doctor ends the consultation, so nothing was changed here.';
   const current = error.errors.current_status?.[0];
   if (!current || !(current in APPOINTMENT_STATUS)) return null;
   return `This visit is now ${APPOINTMENT_STATUS[current as AppointmentStatus].label.toLowerCase()}.`;

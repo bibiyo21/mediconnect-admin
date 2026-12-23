@@ -187,9 +187,9 @@ test('an unanswered decision is dropped once a list shows the refund decided', a
   await dialog.getByRole('button', { name: 'Close and check' }).click();
   const warning = page.getByText('is not on this page');
   await expect(warning).toBeVisible();
-  await page.getByLabel('Status').selectOption('APPROVED');
+  await page.getByLabel('Show').selectOption('APPROVED');
   await expect(page.getByRole('region', { name: '₱500.00 refund (0fd001)' })).toBeVisible();
-  await page.getByLabel('Status').selectOption('REQUESTED');
+  await page.getByLabel('Show').selectOption('REQUESTED');
   await expect(page.getByText('No refunds with the status')).toBeVisible();
   await expect(warning).toHaveCount(0);
 });
@@ -221,12 +221,12 @@ test('a refund that fails straight after approval is reported as failed', async 
 
 test('the failed list says no money was returned; an empty status says so', async ({ page }) => {
   await open(page);
-  await page.getByLabel('Status').selectOption('FAILED');
+  await page.getByLabel('Show').selectOption('FAILED');
   await expect(page.getByText('No money has been returned.')).toBeVisible();
   await expect(page.getByText('Needs manual review')).toBeVisible();
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
-  await page.getByLabel('Status').selectOption('SUCCEEDED');
+  await page.getByLabel('Show').selectOption('SUCCEEDED');
   await expect(page.getByText('No refunds with the status "Refunded".')).toBeVisible();
 });
 
@@ -337,14 +337,14 @@ test('rejecting set-aside money keeps it in the queue with the note and date', a
 
 test('a refund of a cancelled payment has its own label', async ({ page }) => {
   await openSetAside(page);
-  await page.getByLabel('Status').selectOption('SUCCEEDED');
+  await page.getByLabel('Show').selectOption('SUCCEEDED');
   await expect(page.getByRole('region', { name: '₱500.00 refund (0fd006)' })).toContainText('Money arrived for a payment the payer had cancelled');
 });
 
 // Two-person actions (D-10e, D-10f).
 const request = (extra: object = {}) => ({
   id: '01a1ee01-0000-7000-8000-00000000d001', action: 'MANUAL_RETURN', status: 'PENDING', reason: 'Sent by bank after the refusal', method: 'BANK_TRANSFER', reference: 'REF-SYNTH-1',
-  returned_on: '2026-12-20', proof_scan_status: 'CLEAN', requested_by: '01a1ee01-0000-7000-8000-00000000c009', requested_at: '2026-12-21T02:00:00Z', decided_by: null, decided_at: null, decision_note: null, can_approve: true, ...extra,
+  returned_on: '2026-12-20', proof_scan_status: 'CLEAN', requested_by: '01a1ee01-0000-7000-8000-00000000c009', requested_at: '2026-12-21T02:00:00Z', decided_by: null, decided_at: null, decision_note: null, can_approve: true, can_reject: true, ...extra,
 });
 const REFUSED = setAside({ id: '01a1ee01-0000-7000-8000-0000000fd007', system_note: 'DUPLICATE_PAYMENT', status: 'FAILED', can_decide: false, available_actions: ['RESEND', 'MANUAL_RETURN'] });
 const EMPTY_ENTRY = { ...ZERO, available_actions: ['CLOSE'] };
@@ -361,7 +361,7 @@ async function openActions(page: Page, rows: Record<string, unknown>[]) {
     return r.fulfill(answer(data, { page: 1, per_page: 25, total: data.length, last_page: 1 }));
   });
   await page.goto('/refunds');
-  await expect(page.getByLabel('Status')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByLabel('Show')).toBeVisible({ timeout: 60_000 });
   return state;
 }
 
@@ -396,7 +396,7 @@ test('closing an entry without an amount: only the listed action, step-up, one k
 
 test('a closed entry says "Closed, no money" and offers nothing', async ({ page }) => {
   await openActions(page, [{ ...ZERO, status: 'CLOSED' }]);
-  await page.getByLabel('Status').selectOption('CLOSED');
+  await page.getByLabel('Show').selectOption('CLOSED');
   const card = page.getByRole('region', { name: 'Refund with no usable amount (0fd005)' });
   await expect(card).toContainText('Closed, no money');
   await expect(card.getByRole('button')).toHaveCount(0);
@@ -412,7 +412,7 @@ test('a manual return is sent with method, reference, date and proof, and is not
     state.rows = [{ ...REFUSED, available_actions: [], actions: [request({ proof_scan_status: 'PENDING_SCAN', can_approve: false })] }];
     return r.fulfill(answer(state.rows[0]));
   });
-  await page.getByLabel('Status').selectOption('FAILED');
+  await page.getByLabel('Show').selectOption('FAILED');
   const card = page.getByRole('region', { name: '₱500.00 refund (0fd007)' });
   await expect(card.getByRole('button', { name: /Ask to send again/ })).toBeVisible();
   await card.getByRole('button', { name: /Record a manual return/ }).click();
@@ -424,7 +424,7 @@ test('a manual return is sent with method, reference, date and proof, and is not
   await dialog.getByLabel('How the money went back').selectOption('BANK_TRANSFER');
   await dialog.getByLabel('Transaction reference').fill('REF-SYNTH-1');
   await dialog.getByLabel('Date sent').fill('2026-12-20');
-  await dialog.getByLabel('Proof (PDF, JPEG or PNG)').setInputFiles({ name: 'synthetic-proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 synthetic') });
+  await dialog.getByLabel(/^Proof \(PDF/).setInputFiles({ name: 'synthetic-proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 synthetic') });
   await dialog.getByLabel('Reason').fill('Sent by bank after the refusal');
   await dialog.getByRole('button', { name: 'Send request' }).click();
   await expect(page.getByText('A different Finance person must approve it')).toBeVisible();
@@ -440,7 +440,7 @@ test('a manual return is sent with method, reference, date and proof, and is not
 
 test('a blocked proof says so and cannot be downloaded', async ({ page }) => {
   await openActions(page, [{ ...REFUSED, available_actions: [], actions: [request({ proof_scan_status: 'QUARANTINED', can_approve: false })] }]);
-  await page.getByLabel('Status').selectOption('FAILED');
+  await page.getByLabel('Show').selectOption('FAILED');
   await expect(page.getByText('malware was found')).toBeVisible();
   await expect(page.getByRole('button', { name: /Download proof|Approve request/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Reject request/ })).toBeVisible();
@@ -453,7 +453,7 @@ test('a clean proof downloads under a neutral name; approving records the return
     state.rows = [{ ...REFUSED, status: 'SUCCEEDED', returned_manually_at: '2026-12-22T03:00:00Z', available_actions: [], actions: [request({ status: 'APPROVED', can_approve: false, decided_at: '2026-12-22T03:00:00Z' })] }];
     return r.fulfill(answer(state.rows[0]));
   });
-  await page.getByLabel('Status').selectOption('FAILED');
+  await page.getByLabel('Show').selectOption('FAILED');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: /Download proof/ }).click();
   expect((await download).suggestedFilename()).toBe('refund-proof-01a1ee01-0000-7000-8000-00000000d001.pdf');
@@ -462,7 +462,7 @@ test('a clean proof downloads under a neutral name; approving records the return
   await dialog.getByLabel('Reason').fill(REASON);
   await dialog.getByRole('button', { name: 'Approve request' }).click();
   await expect(page.getByText('as returned another way')).toBeVisible();
-  await page.getByLabel('Status').selectOption('SUCCEEDED');
+  await page.getByLabel('Show').selectOption('SUCCEEDED');
   await expect(page.getByRole('region', { name: '₱500.00 refund (0fd007)' })).toContainText('Returned another way, recorded');
 });
 
@@ -472,11 +472,14 @@ for (const [code, text] of [
   ['amount_received', 'it cannot be closed'],
   ['provider_has_refund', 'has this refund after all'],
   ['proof_not_available', 'has not passed the malware scan'],
+  ['amount_reported', 'has named an amount'],
+  ['requester_not_eligible', 'may no longer ask for it'],
+  ['new_return', 'Another return appeared'],
 ]) {
   test(`409 ${code}: a plain message and the entry is read again`, async ({ page }) => {
     const state = await openActions(page, [{ ...REFUSED, actions: [] }]);
     await page.route(/\/admin\/refunds\/[^/]+\/actions$/, (r) => r.fulfill(conflict(code)));
-    await page.getByLabel('Status').selectOption('FAILED');
+    await page.getByLabel('Show').selectOption('FAILED');
     await page.getByRole('button', { name: /Ask to send again/ }).click();
     const reads = state.reads;
     await page.getByRole('dialog').getByLabel('Reason').fill(REASON);
@@ -494,7 +497,7 @@ test('an unanswered request is repeated with the same key, and nothing else is s
     keys.push(r.request().headers()['idempotency-key']);
     return keys.length === 1 ? r.abort('connectionreset') : r.fulfill(answer(state.rows[0]));
   });
-  await page.getByLabel('Status').selectOption('FAILED');
+  await page.getByLabel('Show').selectOption('FAILED');
   await page.getByRole('button', { name: /Ask to send again/ }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason').fill(REASON);
@@ -509,4 +512,143 @@ test('an unanswered request is repeated with the same key, and nothing else is s
   await expect(page.getByText('A different Finance person must approve it')).toBeVisible();
   expect(new Set(keys).size).toBe(1);
   expect(keys).toHaveLength(2);
+});
+
+// Needs review, handled outside and the differences from the provider's statement (D-10g, 6P-7, 6P-8).
+const TWICE = setAside({
+  id: '01a1ee01-0000-7000-8000-0000000fd008', system_note: 'DUPLICATE_PAYMENT', status: 'SUCCEEDED', can_decide: false, needs_review_at: '2026-12-22T01:00:00Z',
+  review_reason: 'RETURNED_TWICE', outside_books: peso(50_000), available_actions: ['HANDLED_OUTSIDE'],
+});
+const NAMED = { ...ZERO, id: '01a1ee01-0000-7000-8000-0000000fd009', needs_review_at: '2026-12-22T02:00:00Z', review_reason: 'REPORTED_AFTER_HANDLED', provider_reported: { amount: 12_345, currency: 'USD' } };
+
+/** A server that filters as the backend does and counts what needs review. */
+async function openReview(page: Page, rows: Record<string, unknown>[], path = '/refunds') {
+  await mockApi(page, { roles: ['FINANCE_OFFICER'] });
+  const state = { rows, queries: [] as string[] };
+  await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => {
+    const query = new URL(r.request().url()).searchParams;
+    state.queries.push(query.toString());
+    const data = state.rows.filter((x) => (query.get('needs_review') ? x.needs_review_at : query.get('outside_books') ? x.outside_books : x.status === (query.get('status') ?? 'REQUESTED')));
+    return r.fulfill(answer(data, { page: 1, per_page: 25, total: data.length, last_page: 1, needs_review_count: state.rows.filter((x) => x.needs_review_at).length }));
+  });
+  await page.goto(path);
+  await expect(page.getByLabel('Show')).toBeVisible({ timeout: 60_000 });
+  return state;
+}
+
+test('needs review comes first with the server count, and each reason is worded', async ({ page }) => {
+  const state = await openReview(page, [TWICE, NAMED]);
+  await expect(page.getByText('2 refunds need review.')).toBeVisible();
+  await expect(page.getByLabel('Show').locator('option').first()).toHaveText('Needs review (2)');
+  await page.getByRole('button', { name: 'Show refunds that need review' }).press('Enter');
+  const twice = page.getByRole('region', { name: '₱500.00 refund (0fd008)' });
+  for (const text of ['Needs review: Returned more than once', 'gone back more than once', "Not in MediConnect's books₱500.00"]) await expect(twice).toContainText(text);
+  const named = page.getByRole('region', { name: 'Refund with no usable amount (0fd009)' });
+  for (const text of ['Reported again after it was handled', '12345 USD', 'named an amount that cannot be booked']) await expect(named).toContainText(text);
+  expect(state.queries.at(-1)).toContain('needs_review=1');
+  expect(state.queries.at(-1)).not.toContain('status=');
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('the statement differences have their own filter and an empty text', async ({ page }) => {
+  const state = await openReview(page, [NAMED]);
+  await page.getByLabel('Show').selectOption('outside_books');
+  await expect(page.getByText("No refunds differ from the payment provider's statement.")).toBeVisible();
+  expect(state.queries.at(-1)).toContain('outside_books=1');
+  expect(state.queries.at(-1)).not.toContain('status=');
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('handled outside: reference, date and reason, two people, and no word of money moving', async ({ page }) => {
+  const state = await openReview(page, [TWICE]);
+  let body = '';
+  await page.route(/\/admin\/refunds\/[^/]+\/actions$/, (r) => {
+    body = r.request().postDataBuffer()!.toString('latin1');
+    state.rows = [{ ...TWICE, available_actions: [], actions: [request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null, can_approve: false, can_reject: false })] }];
+    return r.fulfill(answer(state.rows[0]));
+  });
+  await page.getByLabel('Show').selectOption('needs_review');
+  await page.getByRole('button', { name: /Record it as handled outside/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Record it as handled outside?' });
+  await expect(dialog).toContainText('moves no money');
+  await expect(dialog).toContainText('Nothing happens until a different Finance person approves');
+  await dialog.getByRole('button', { name: 'Send request' }).click();
+  for (const text of ['Give the outside record reference', 'Give the day it was settled', 'at least 5 characters']) await expect(dialog.getByText(text)).toBeVisible();
+  expect(body).toBe('');
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+  await dialog.getByLabel('Outside record reference').fill('CASE-SYNTH-7');
+  await dialog.getByLabel('Date settled').fill('2026-12-20');
+  await dialog.getByLabel('Reason').fill('Agreed with the provider in writing');
+  await dialog.getByRole('button', { name: 'Send request' }).click();
+  await expect(page.getByText('A different Finance person must approve it')).toBeVisible();
+  for (const part of ['HANDLED_OUTSIDE', 'CASE-SYNTH-7', 'name="returned_on"', '2026-12-20']) expect(body).toContain(part);
+  expect(body).not.toContain('name="method"');
+  expect(body).not.toContain('name="proof"');
+  const card = page.getByRole('region', { name: '₱500.00 refund (0fd008)' });
+  await expect(card).toContainText('Date settled');
+  // can_approve and can_reject are both false: neither button is offered.
+  await expect(card.getByRole('button', { name: /Approve request|Reject request/ })).toHaveCount(0);
+});
+
+test('approving a handled-outside request records it only, and a closed entry is labelled as handled', async ({ page }) => {
+  const held = { ...NAMED, review_reason: null, needs_review_at: null, available_actions: [], actions: [request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null })] };
+  const state = await openReview(page, [held]);
+  await page.route(/\/actions\/[^/]+\/approve$/, (r) => {
+    state.rows = [{ ...held, status: 'CLOSED', handled_outside_at: '2026-12-23T03:00:00Z', actions: [request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null, status: 'APPROVED', can_approve: false, can_reject: false })] }];
+    return r.fulfill(answer(state.rows[0]));
+  });
+  await page.getByRole('button', { name: /Approve request/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Approve the request: handled outside?' });
+  await dialog.getByLabel('Reason').fill(REASON);
+  await dialog.getByRole('button', { name: 'Approve request' }).click();
+  await expect(page.getByText('as handled outside MediConnect. No money was moved.')).toBeVisible();
+  await page.getByLabel('Show').selectOption('CLOSED');
+  const card = page.getByRole('region', { name: 'Refund with no usable amount (0fd009)' });
+  await expect(card).toContainText('Closed, handled outside');
+  await expect(card).toContainText('Handled outside MediConnect, recorded');
+  await expect(card).not.toContainText('Closed, no money');
+});
+
+test('a proof over 10 MB is refused before anything is sent', async ({ page }) => {
+  await openActions(page, [REFUSED]);
+  const sent = decisions(page);
+  await page.getByLabel('Show').selectOption('FAILED');
+  await page.getByRole('button', { name: /Record a manual return/ }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('How the money went back').selectOption('BANK_TRANSFER');
+  await dialog.getByLabel('Transaction reference').fill('REF-SYNTH-1');
+  await dialog.getByLabel('Date sent').fill('2026-12-20');
+  await dialog.getByLabel(/^Proof/).setInputFiles({ name: 'big.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(10 * 1024 * 1024 + 1) });
+  await dialog.getByLabel('Reason').fill(REASON);
+  await dialog.getByRole('button', { name: 'Send request' }).click();
+  await expect(dialog.getByText('This file is over 10 MB')).toBeVisible();
+  expect(sent).toHaveLength(0);
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('a refused proof download is explained', async ({ page }) => {
+  await openActions(page, [{ ...REFUSED, available_actions: [], actions: [request()] }]);
+  await page.route(/\/actions\/[^/]+\/proof$/, (r) => r.fulfill(error(403, 'FORBIDDEN')));
+  await page.getByLabel('Show').selectOption('FAILED');
+  await page.getByRole('button', { name: /Download proof/ }).click();
+  await expect(page.getByText('You cannot open this proof.')).toBeVisible();
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('a link to a refund opens the review list with that refund focused', async ({ page }) => {
+  await openReview(page, [TWICE, NAMED], `/refunds?view=needs_review&refund=${NAMED.id}`);
+  await expect(page.locator(`#refund-${NAMED.id}`)).toBeFocused();
+  await expect(page.getByLabel('Show')).toHaveValue('needs_review');
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('a link to a refund that is no longer listed says so', async ({ page }) => {
+  await openReview(page, [TWICE], `/refunds?view=needs_review&refund=${NAMED.id}`);
+  await expect(page.getByText('is not on this page. It may already be settled')).toBeVisible();
 });

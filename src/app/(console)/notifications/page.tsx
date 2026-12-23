@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card, Notice, PageHeader, StateMessage } from '@/components/ui';
 import { useUnread } from '@/components/unread';
@@ -157,6 +158,9 @@ export default function NotificationsPage() {
               {n.read_at ? null : <span><Badge tone="info">Unread</Badge></span>}
               <p>{n.body}</p>
               <p className="muted small">{formatDateTime(n.created_at)} (Manila)</p>
+              {n.type === 'payments.refund_review' && n.data.refund_id ? (
+                <p><Link href={`/refunds?view=needs_review&refund=${encodeURIComponent(n.data.refund_id)}`} aria-label={`Open the refund: ${n.title}, ${formatDateTime(n.created_at)}`}>Open the refund</Link></p>
+              ) : null}
               {n.read_at ? null : (
                 <div className="row-actions">
                   <Button variant="secondary" loading={marking.has(n.id)} onClick={() => void read(n.id)} aria-label={`Mark as read: ${n.title}, ${formatDateTime(n.created_at)}`}>Mark as read</Button>

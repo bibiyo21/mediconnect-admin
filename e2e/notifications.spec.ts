@@ -133,3 +133,12 @@ test('a notice about a requested two-step reset shows the server’s generic tex
   await expect(page.getByRole('heading', { name: 'Two-step reset requested' })).toBeVisible();
   await checkPage(page);
 });
+
+test('a refund review notice links to that refund', async ({ page }) => {
+  await inbox(page);
+  const refund = '01a1ee01-0000-7000-8000-0000000fd008';
+  await page.route(/\/api\/v1\/notifications(\?.*)?$/, (r) => r.fulfill({ json: { success: true, data: [note(1, { type: 'payments.refund_review', title: 'A refund needs review', body: 'Open the refunds that need review.', data: { refund_id: refund } })], meta: { next_cursor: null, unread_count: 1 }, message: null } }));
+  await page.goto('/notifications');
+  await expect(page.getByRole('link', { name: /^Open the refund/ })).toHaveAttribute('href', `/refunds?view=needs_review&refund=${refund}`);
+  await checkPage(page);
+});
