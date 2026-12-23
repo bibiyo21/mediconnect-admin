@@ -11,14 +11,21 @@ import { api, prepareWrites, unwrap } from './api';
 export type Notification = components['schemas']['NotificationResource'];
 export type NotificationPage = { items: Notification[]; next: string | null; /** Null: the server did not say, which is not the same as none. */ unread: number | null };
 
-export async function fetchNotifications(cursor?: string): Promise<NotificationPage> {
-  const result = await api.GET('/notifications', { params: { query: { cursor } } });
+type Meta = { next_cursor?: string | null; unread_count?: number };
+const metaOf = (body: unknown) => (body as { meta?: Meta } | undefined)?.meta;
+
+/** A list that hangs is given up, so the page can offer a retry. */
+export const REQUEST_TIMEOUT_MS = 10_000;
+
+export async function fetchNotifications(cursor?: string, signal: AbortSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)): Promise<NotificationPage> {
+  const result = await api.GET('/notifications', { params: { query: { cursor } }, signal });
   const items = unwrap(result) as Notification[];
-  const meta = (result.data as { meta?: { next_cursor?: string | null; unread_count?: number } } | undefined)?.meta;
+  const meta = metaOf(result.data);
   return { items, next: meta?.next_cursor ?? null, unread: meta?.unread_count ?? null };
 }
 
-export async function markRead(id: string): Promise<Notification> {
+export async function markRead(id: string): Promise<{ item: Notification; unread: number | null }> {
   await prepareWrites();
-  return unwrap(await api.POST('/notifications/{notificationId}/read', { params: { path: { notificationId: id } } })) as Notification;
+  const result = await api.POST('/notifications/{notificationId}/read', { params: { path: { notificationId: id } } });
+  return { item: unwrap(result) as Notification, unread: metaOf(result.data)?.unread_count ?? null };
 }

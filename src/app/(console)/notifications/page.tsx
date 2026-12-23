@@ -9,37 +9,63 @@ import { useSession } from '@/lib/session';
 
 type State = { items: Notification[]; next: string | null; loading: boolean; error: string | null; loaded: boolean };
 
+type Request = { cursor?: string; /** Page 1 again, keeping the older pages already open. */ top?: boolean };
+
 /** GET /notifications: your own only, newest first. There is no "mark all as read" here yet. */
 export default function NotificationsPage() {
   const { refresh } = useSession();
   const { count, set: setCount } = useUnread();
   const [state, setState] = useState<State>({ items: [], next: null, loading: true, error: null, loaded: false });
-  const [marking, setMarking] = useState<string | null>(null);
+  const [marking, setMarking] = useState<ReadonlySet<string>>(new Set());
   const [markError, setMarkError] = useState<string | null>(null);
   const turn = useRef(0);
   const pages = useRef(0);
+  const loading = useRef(false);
+  const last = useRef<Request>({});
+  const shown = useRef<Notification[]>([]);
+  const inFlight = useRef(new Set<string>());
+  // Answers to marks made together can arrive in either order: the smallest count is the latest.
+  const lowest = useRef(Infinity);
+  const focusNext = useRef<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async (cursor?: string) => {
+  const focusNotice = (id: string) => list.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)?.focus();
+
+  const load = useCallback(async (request: Request = {}) => {
     const mine = ++turn.current;
+    const { cursor, top } = request;
+    last.current = request;
+    loading.current = true;
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
       const page = await fetchNotifications(cursor);
       if (mine !== turn.current) return;
-      pages.current = cursor ? pages.current + 1 : 1;
+      loading.current = false;
+      const items = page.items;
+      const old = shown.current;
+      // Without an overlap there may be a gap between page 1 and what is open: start again from page 1.
+      const keep = Boolean(top) && items.some((n) => old.some((o) => o.id === n.id));
+      pages.current = cursor ? pages.current + 1 : keep ? pages.current : 1;
       // A notice that arrived between two pages shifts the list; the same one is never shown twice.
-      setState((s) => ({ items: cursor ? [...s.items, ...page.items.filter((n) => !s.items.some((o) => o.id === n.id))] : page.items, next: page.next, loading: false, error: null, loaded: true }));
+      const added = cursor ? items.filter((n) => !old.some((o) => o.id === n.id)) : [];
+      shown.current = cursor ? [...old, ...added] : keep ? [...items, ...old.filter((o) => !items.some((n) => n.id === o.id))] : items;
+      // "Show more" goes away after the last page: the keyboard moves to what it loaded.
+      if (cursor && !page.next) focusNext.current = added[0]?.id ?? null;
+      const next = shown.current;
+      setState((s) => ({ items: next, next: keep ? s.next : page.next, loading: false, error: null, loaded: true }));
       setCount(page.unread);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) void refresh();
-      if (mine === turn.current) setState((s) => ({ ...s, loading: false, error: userMessage(error) }));
+      if (mine !== turn.current) return;
+      loading.current = false;
+      setState((s) => ({ ...s, loading: false, error: userMessage(error) }));
     }
   }, [refresh, setCount]);
 
   useEffect(() => {
     void load();
     // Back online or back to the tab: ask again, but never throw away pages the person has opened.
-    const again = () => { if (document.visibilityState === 'visible' && pages.current <= 1) void load(); };
+    const again = () => { if (document.visibilityState === 'visible' && !loading.current) void load({ top: pages.current > 1 }); };
     window.addEventListener('online', again);
     document.addEventListener('visibilitychange', again);
     return () => {
@@ -48,28 +74,51 @@ export default function NotificationsPage() {
     };
   }, [load]);
 
+  useEffect(() => {
+    if (!focusNext.current) return;
+    focusNotice(focusNext.current);
+    focusNext.current = null;
+  }, [state.items]);
+
+  const change = (update: (items: Notification[]) => Notification[]) => {
+    shown.current = update(shown.current);
+    const items = shown.current;
+    setState((s) => ({ ...s, items }));
+  };
+
+  const failedMark = (error: unknown) => {
+    // 404: not this account's notice any more, so find out who is signed in now.
+    if (error instanceof ApiError && (error.status === 401 || error.status === 404)) void refresh();
+    setMarkError(userMessage(error));
+  };
+
   const read = async (id: string) => {
-    setMarking(id);
+    if (inFlight.current.size === 0) lowest.current = Infinity;
+    inFlight.current.add(id);
+    setMarking(new Set(inFlight.current));
     setMarkError(null);
     try {
-      const done = await markRead(id);
-      setState((s) => ({ ...s, items: s.items.map((n) => (n.id === id ? { ...n, read_at: done.read_at } : n)) }));
-      if (count !== null) setCount(Math.max(0, count - 1));
+      const { item, unread } = await markRead(id);
+      change((items) => items.map((n) => (n.id === id ? { ...n, read_at: item.read_at } : n)));
+      if (unread !== null) setCount((lowest.current = Math.min(lowest.current, unread)));
+      // A list asked for before this mark would show the notice unread again: ask once more instead.
+      if (loading.current) void load(last.current);
       // The button goes away: keep the keyboard on the notice it belonged to.
-      list.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)?.focus();
+      focusNotice(id);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) void refresh();
-      setMarkError(userMessage(error));
+      failedMark(error);
     } finally {
-      setMarking(null);
+      inFlight.current.delete(id);
+      setMarking(new Set(inFlight.current));
     }
   };
 
   return (
     <>
-      <PageHeader title="Notifications" description={count === null || !state.loaded ? undefined : count === 0 ? 'No unread notifications.' : `${count} unread.`} />
+      <PageHeader title="Notifications" />
+      {count !== null && state.loaded ? <p role="status" className="muted">{count === 0 ? 'No unread notifications.' : `${count} unread.`}</p> : null}
       {state.loading && !state.loaded ? <StateMessage state="loading" message="Loading notifications" /> : null}
-      {state.error ? <StateMessage state="error" message={state.error} onRetry={() => void load(state.items.length ? (state.next ?? undefined) : undefined)} /> : null}
+      {state.error ? <StateMessage state="error" message={state.error} onRetry={() => void load(last.current)} /> : null}
       {markError ? <Notice tone="error">{markError}</Notice> : null}
       {state.loaded && !state.error && state.items.length === 0 ? <StateMessage state="empty" message="You have no notifications." /> : null}
       <div className="stack" ref={list}>
@@ -81,14 +130,14 @@ export default function NotificationsPage() {
               <p className="muted small">{formatDateTime(n.created_at)} (Manila)</p>
               {n.read_at ? null : (
                 <div className="row-actions">
-                  <Button variant="secondary" loading={marking === n.id} onClick={() => void read(n.id)} aria-label={`Mark as read: ${n.title}`}>Mark as read</Button>
+                  <Button variant="secondary" loading={marking.has(n.id)} onClick={() => void read(n.id)} aria-label={`Mark as read: ${n.title}, ${formatDateTime(n.created_at)}`}>Mark as read</Button>
                 </div>
               )}
             </Card>
           </div>
         ))}
       </div>
-      {state.next && !state.error ? <span><Button variant="secondary" loading={state.loading} onClick={() => void load(state.next ?? undefined)}>Show more</Button></span> : null}
+      {state.next && !state.error ? <span><Button variant="secondary" loading={state.loading} onClick={() => void load({ cursor: state.next ?? undefined })}>Show more</Button></span> : null}
     </>
   );
 }

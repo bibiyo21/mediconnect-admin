@@ -16,7 +16,7 @@ async function inbox(page: Page, options: { empty?: boolean; fail?: boolean } = 
     const ok = (data: unknown, meta: object = {}) => route.fulfill({ json: { success: true, data, meta, message: null } });
     if (url.pathname.endsWith('/read')) {
       state.read.push(url.pathname.split('/').at(-2)!);
-      return ok(note(1, { read_at: '2026-12-21T00:00:00Z' }));
+      return ok(note(1, { read_at: '2026-12-21T00:00:00Z' }), { unread_count: 0 });
     }
     if (state.fail) return route.fulfill({ status: 500, json: { success: false, message: 'Server error.', errors: {}, code: 'SERVER_ERROR' } });
     const unread = options.empty ? 0 : state.read.length ? 0 : 1;
@@ -75,4 +75,37 @@ test('signing out leaves nothing of the list behind', async ({ page }) => {
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   await expect(page.getByText('Approval needed 1')).toHaveCount(0);
+});
+
+test('a second window signing in as someone else clears the first, even before the new list arrives', async ({ page, context }) => {
+  await inbox(page);
+  await page.goto('/notifications');
+  await expect(page.getByRole('heading', { name: 'Approval needed 1' })).toBeVisible();
+  // Another account takes over the session; its list is never answered.
+  await page.route(/\/api\/v1\/auth\/me$/, (route) => route.fulfill({ json: { success: true, meta: {}, message: null, data: { id: 'other', email: 'other.admin@example.test', mobile_masked: null, roles: ['SUPER_ADMIN'], profile: null } } }));
+  await page.route(/\/api\/v1\/notifications(\?.*)?$/, () => {});
+  const other = await context.newPage();
+  await other.goto('/icon.svg');
+  await other.evaluate(() => new BroadcastChannel('mediconnect-session').postMessage('changed'));
+  await expect(page.getByText('Approval needed 1')).toHaveCount(0);
+});
+
+test('a refused mark is said and the session is checked; a failed refresh retries page 1', async ({ page }) => {
+  const state = await inbox(page);
+  await page.goto('/notifications');
+  await expect(page.getByText('1 unread.')).toBeVisible();
+  let checks = 0;
+  page.on('request', (r) => { if (r.url().endsWith('/auth/me')) checks += 1; });
+  await page.route(/\/notifications\/[^/]+\/read$/, (route) => route.fulfill({ status: 404, json: { success: false, message: 'Not found.', errors: {}, code: 'NOT_FOUND' } }));
+  await page.getByRole('button', { name: /^Mark as read/ }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Not found.' })).toBeVisible();
+  await expect.poll(() => checks).toBeGreaterThan(0);
+
+  state.fail = true;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  state.fail = false;
+  const again = page.waitForRequest(/\/notifications(\?.*)?$/);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  expect((await again).url()).not.toContain('cursor');
 });

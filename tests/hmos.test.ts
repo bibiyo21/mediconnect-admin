@@ -55,6 +55,10 @@ describe('mergeSummary', () => {
     expect(mergeSummary({ lapsed_replaced_by_waiting_request: 0 })).toBe('The organizations were merged.');
   });
 
+  it('says "nothing is verified until then" once when both kinds of replacement happened (review-6w6 n-6)', () => {
+    expect(mergeSummary({ replaced_hmo_clinic_accreditations: 1, lapsed_replaced_by_waiting_request: 1 }).match(/nothing is verified until then/g)).toHaveLength(1);
+  });
+
   it('gives the name left out its own reason: a third organization uses it', () => {
     expect(mergeSummary({ skipped_source_name_alias: 1 }))
       .toBe('The organizations were merged. The old name was not kept, because another organization uses it. Check that organization.');

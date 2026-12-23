@@ -15,12 +15,14 @@ describe('notifications', () => {
   it('keeps an unsaid unread count apart from none', async () => {
     api.GET.mockResolvedValueOnce(reply([]));
     expect(await fetchNotifications('c2')).toEqual({ items: [], next: null, unread: null });
-    expect(api.GET).toHaveBeenLastCalledWith('/notifications', { params: { query: { cursor: 'c2' } } });
+    expect(api.GET).toHaveBeenLastCalledWith('/notifications', { params: { query: { cursor: 'c2' } }, signal: expect.any(AbortSignal) });
   });
 
-  it('marks one', async () => {
-    api.POST.mockResolvedValueOnce(reply({ id: 'n1', read_at: '2026-12-22T00:00:00Z' }));
-    expect((await markRead('n1')).read_at).toBe('2026-12-22T00:00:00Z');
+  it('marks one and keeps the server\'s unread count', async () => {
+    api.POST.mockResolvedValueOnce(reply({ id: 'n1', read_at: '2026-12-22T00:00:00Z' }, { unread_count: 4 }));
+    const done = await markRead('n1');
+    expect(done.item.read_at).toBe('2026-12-22T00:00:00Z');
+    expect(done.unread).toBe(4);
     expect(api.POST).toHaveBeenCalledWith('/notifications/{notificationId}/read', { params: { path: { notificationId: 'n1' } } });
   });
 });
