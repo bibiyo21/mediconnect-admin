@@ -12,7 +12,7 @@ const request = (over: object = {}) => ({
   id: '01a1ff01-0000-7000-8000-0000000000a1', role: 'FINANCE_OFFICER', action: 'MFA_RESET', status: 'PENDING',
   target: { id: STAFF, email: 'finance.officer.with.a.very.long.address@example.test' }, requested_by: { id: 'u2', email: 'first.super.admin@example.test' },
   request_reason: 'Ticket 42: the phone was lost', expires_at: '2030-01-01T00:00:00Z', decided_by: null, decided_at: null, decision_reason: null, created_at: '2026-12-22T00:00:00Z',
-  can_approve: true, can_reject: true, can_cancel: false, ...over,
+  can_approve: true, can_reject: true, can_cancel: false, target_mfa_reset_at: null, ...over,
 });
 
 const clean = async (page: Page) => {
@@ -173,4 +173,32 @@ test('approvals: an error can be retried', async ({ page }) => {
   down = false;
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByText('No requests with the status "Waiting".')).toBeVisible();
+});
+
+for (const [name, url] of [['named and linked', `https://console.example.test/mfa/setup/${'very-long-part-'.repeat(6)}`], ['unknown', null]] as const) {
+  test(`the reset result says where the person sets it up again: address ${name}`, async ({ page }) => {
+    await openStaff(page, (r) => r.fulfill(ok({ status: 'RESET', request_id: null, setup_url: url })));
+    await reset(page);
+    await verifyStepUp(page);
+    const done = page.getByRole('status').filter({ hasText: 'Two-step verification was reset' });
+    await expect(done).toBeVisible();
+    if (url) await expect(done.getByRole('link', { name: url })).toHaveAttribute('href', url);
+    else {
+      await expect(done).toContainText('they ask their administrator for the address');
+      await expect(done.getByRole('link')).toHaveCount(0);
+    }
+    await clean(page);
+  });
+}
+
+test('a role request for an account whose two-step sign-in was reset says so above approve', async ({ page }) => {
+  await openRequests(page, () => [request({ action: 'GRANT', target_mfa_reset_at: '2026-12-20T03:00:00Z' })]);
+  const warning = page.getByText(/Two-step sign-in was reset on .*Dec.*2026/);
+  await expect(warning).toBeVisible();
+  const [above, approve] = [await warning.boundingBox(), await page.getByRole('button', { name: 'Approve' }).boundingBox()];
+  expect(above!.y).toBeLessThan(approve!.y);
+  await clean(page);
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByRole('dialog').getByText(/Two-step sign-in was reset on/)).toBeVisible();
+  await clean(page);
 });

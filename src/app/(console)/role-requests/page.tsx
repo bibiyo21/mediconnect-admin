@@ -33,6 +33,8 @@ const WORDS: Record<Action, { button: string; title: string; done: string }> = {
 export const what = (r: Pick<Request, 'action' | 'role'>) =>
   r.action === 'MFA_RESET' ? `Reset two-step verification (account holds ${r.role})` : r.action === 'REVOKE' ? `Remove the role ${r.role}` : `Give the role ${r.role}`;
 
+const resetOn = (at: string) => `Two-step sign-in was reset on ${formatDateTime(at)} (Manila). Ask why before you approve.`;
+
 export default function RoleRequests() {
   const { account } = useSession();
   if (!hasRole(account, 'SUPER_ADMIN')) return <StateMessage state="empty" message="Only Super Admins can see approval requests." />;
@@ -98,8 +100,7 @@ function Requests() {
     setError(null);
     const subject = `The request to ${what(request).toLowerCase()} for ${request.target.email}`;
     const result = await write.run(`${action}:${request.id}`, { reason: text }, async (key, body) => {
-      // The contract does not list the key header on these routes, so it is sent as a plain header.
-      const sent = { params: { path: { id: request.id } }, headers: { 'Idempotency-Key': key } };
+      const sent = { params: { path: { id: request.id }, header: { 'Idempotency-Key': key } } };
       if (action === 'approve') return unwrap(await api.POST('/admin/role-grant-requests/{id}/approve', { ...sent, body: body.reason ? body : {} }));
       return unwrap(await api.POST(action === 'reject' ? '/admin/role-grant-requests/{id}/reject' : '/admin/role-grant-requests/{id}/cancel', { ...sent, body }));
     });
@@ -139,6 +140,7 @@ function Requests() {
             {r.status === 'PENDING' ? (<><dt>Expires</dt><dd>{formatDateTime(r.expires_at)}</dd></>) : null}
             {r.decided_at ? (<><dt>Decided</dt><dd>{formatDateTime(r.decided_at)}{r.decision_reason ? `: ${r.decision_reason}` : ''}</dd></>) : null}
           </dl>
+          {r.status === 'PENDING' && r.target_mfa_reset_at ? <Notice tone="warning">{resetOn(r.target_mfa_reset_at)}</Notice> : null}
           {r.can_approve || r.can_reject || r.can_cancel ? (
             <div className="actions">
               {r.can_approve ? <Button onClick={() => start(r, 'approve')}>{WORDS.approve.button}</Button> : null}
@@ -156,6 +158,7 @@ function Requests() {
           <form onSubmit={(e) => void submit(e)} className="stack" noValidate>
             <h2 id="decide-title">{WORDS[open.action].title}</h2>
             <p><strong>{what(open.request)}</strong> for {open.request.target.email}.{open.action === 'approve' && open.request.action === 'MFA_RESET' ? ' Approving signs the person out everywhere. They set two-step verification up again at the next sign-in.' : ''}</p>
+            {open.action === 'approve' && open.request.target_mfa_reset_at ? <Notice tone="warning">{resetOn(open.request.target_mfa_reset_at)}</Notice> : null}
             {unknown ? <Notice tone="warning">We do not know if this went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}
             {error && !reasonError ? <Notice tone="error">{userMessage(error)}</Notice> : null}
             <TextField label={open.action === 'approve' ? 'Note (optional)' : 'Reason'} hint="Kept in the audit log." maxLength={1000} required={open.action !== 'approve'}

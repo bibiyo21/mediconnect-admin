@@ -124,3 +124,12 @@ test('mark all read up to the newest notice on screen', async ({ page }) => {
   expect(state.read).toEqual([note(1).id]);
   await checkPage(page);
 });
+
+test('a notice about a requested two-step reset shows the server’s generic text', async ({ page }) => {
+  await inbox(page);
+  const item = note(4, { type: 'rbac.mfa_reset_requested', title: 'Two-step reset requested', body: 'A second SUPER_ADMIN has to approve it. Open MediConnect to review it.', data: {} });
+  await page.route(/\/api\/v1\/notifications(\?.*)?$/, (route) => route.fulfill({ json: { success: true, data: [item], meta: { next_cursor: null, unread_count: 1 }, message: null } }));
+  await page.goto('/notifications');
+  await expect(page.getByRole('heading', { name: 'Two-step reset requested' })).toBeVisible();
+  await checkPage(page);
+});

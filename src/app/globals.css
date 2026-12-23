@@ -104,7 +104,7 @@
 details > summary { cursor: pointer; min-height: var(--size-touch-target); display: flex; align-items: center; font-weight: var(--font-weight-label); color: var(--color-primary); }
 
 .outcome:empty { display: none; }
-.outcome, .details a, .card p, .dialog p { overflow-wrap: anywhere; }
+.outcome, .details a, .card p, .dialog p, .notice a { overflow-wrap: anywhere; }
 
 /* States */
 .state { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-4); text-align: center; color: var(--color-text-muted); }
