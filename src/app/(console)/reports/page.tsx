@@ -6,7 +6,7 @@ import { api, ApiError, unwrap, userMessage } from '@/lib/api';
 import { APPOINTMENT_STATUS, type AppointmentStatus } from '@/lib/appointments';
 import { STATUS as REFUND_STATUS } from '@/lib/refunds';
 import {
-  BOOKING_NOTE, CAPTURED_NOTE, CLINIC_PAYMENTS_NOTE, MAX_REPORT_DAYS, REFUNDS_NOTE, defaultPeriod, formatDay, formatMoney, validatePeriod,
+  BOOKING_NOTE, CAPTURED_NOTE, CLINIC_PAYMENTS_NOTE, MAX_REPORT_DAYS, OUTSIDE_BOOKS_NOTE, REFUNDS_NOTE, defaultPeriod, formatDay, formatMoney, outsideAmount, validatePeriod,
   type OperationalReport, type Period, type PeriodErrors,
 } from '@/lib/reports';
 import { useLoad } from '@/lib/useLoad';
@@ -207,6 +207,34 @@ function ReportBody({ report }: { report: OperationalReport }) {
                         <td>{row.currency}</td>
                         <td>{row.count}</td>
                         <td className="nowrap">{formatMoney(row)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card title="Not in MediConnect's books">
+            <p className="muted">{OUTSIDE_BOOKS_NOTE}</p>
+            {money.outside_books.length === 0 ? (
+              <StateMessage state="empty" message="No refunds requested in this period differ from the payment provider's statement." />
+            ) : (
+              <div className="table-wrap" role="region" aria-label="Not in the books table" tabIndex={0}>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Currency</th>
+                      <th scope="col">Refunds</th>
+                      <th scope="col">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {money.outside_books.map((row) => (
+                      <tr key={row.currency}>
+                        <td>{row.currency || 'Not named'}</td>
+                        <td>{row.count}</td>
+                        <td className="nowrap">{outsideAmount(row)}</td>
                       </tr>
                     ))}
                   </tbody>

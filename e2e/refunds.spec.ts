@@ -652,3 +652,74 @@ test('a link to a refund that is no longer listed says so', async ({ page }) => 
   await openReview(page, [TWICE], `/refunds?view=needs_review&refund=${NAMED.id}`);
   await expect(page.getByText('is not on this page. It may already be settled')).toBeVisible();
 });
+
+// Review 6P-9: the client findings.
+const RETURN_DUE = { ...TWICE, id: '01a1ee01-0000-7000-8000-0000000fd010', outside_books: null, available_actions: [] };
+
+test('a second return still on its way: the card says to wait and offers nothing', async ({ page }) => {
+  await openReview(page, [RETURN_DUE], '/refunds?view=needs_review');
+  const card = page.getByRole('region', { name: '₱500.00 refund (0fd010)' });
+  await expect(card).toContainText('A second return may be on its way. Do not settle anything yet. MediConnect keeps asking the provider.');
+  await expect(card).not.toContainText('Settle the rest');
+  await expect(card.getByRole('button')).toHaveCount(0);
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('the approver sees the named amount, reference and date in the dialog', async ({ page }) => {
+  const asked = request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null, reference: 'CASE-SYNTH-9', provider_reported: { amount: 500, currency: '' } });
+  await openReview(page, [{ ...NAMED, review_reason: 'REPORTED_AFTER_CLOSE', status: 'CLOSED', available_actions: [], actions: [asked] }], '/refunds?view=needs_review');
+  const card = page.getByRole('region', { name: 'Refund with no usable amount (0fd009)' });
+  for (const text of ['Closed, amount named later', 'The provider named an amount after this entry was closed.', 'Amount the provider named when asked500, no currency named']) await expect(card).toContainText(text);
+  await expect(card).not.toContainText('Closed, no money');
+  await page.getByRole('button', { name: /Approve request/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Approve the request: handled outside?' });
+  for (const text of ['Amount the provider named when asked500, no currency named', 'ReferenceCASE-SYNTH-9', 'Date settled2026-12-20']) await expect(dialog).toContainText(text);
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('409 amount_changed says to reject and ask again', async ({ page }) => {
+  await openReview(page, [{ ...NAMED, actions: [request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null })] }], '/refunds?view=needs_review');
+  await page.route(/\/actions\/[^/]+\/approve$/, (r) => r.fulfill(conflict('amount_changed')));
+  await page.getByRole('button', { name: /Approve request/ }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Reason').fill(REASON);
+  await dialog.getByRole('button', { name: 'Approve request' }).click();
+  await expect(page.getByText('The provider now names another amount. Reject this request and ask again.')).toBeVisible();
+});
+
+test('after a 500 only "we do not know" is said, and the banner does not claim everything is blocked', async ({ page }) => {
+  await openActions(page, [{ ...REFUSED, actions: [] }]);
+  await page.route(/\/admin\/refunds\/[^/]+\/actions$/, (r) => r.fulfill(error(500, 'SERVER_ERROR')));
+  await page.getByLabel('Show').selectOption('FAILED');
+  await page.getByRole('button', { name: /Ask to send again/ }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Reason').fill(REASON);
+  await dialog.getByRole('button', { name: 'Send request' }).click();
+  await expect(dialog).toContainText('We do not know if your request went through');
+  await expect(dialog).not.toContainText('Something went wrong on our side');
+  await dialog.getByRole('button', { name: 'Close and check' }).click();
+  await expect(page.getByText('approving and rejecting refunds still works')).toBeVisible();
+  await expect(page.getByText('nothing else can be sent')).toHaveCount(0);
+});
+
+test('after a 500 on a refund decision only "we do not know" is said', async ({ page }) => {
+  await open(page);
+  await page.route(APPROVE_URL, (r) => r.fulfill(error(500, 'SERVER_ERROR')));
+  const dialog = await approve(page);
+  await expect(dialog).toContainText('We do not know if your decision went through');
+  await expect(dialog).not.toContainText('Something went wrong on our side');
+});
+
+test('the error of "How the money went back" belongs to its field', async ({ page }) => {
+  await openActions(page, [REFUSED]);
+  await page.getByLabel('Show').selectOption('FAILED');
+  await page.getByRole('button', { name: /Record a manual return/ }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Send request' }).click();
+  const field = dialog.getByLabel('How the money went back');
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await expect(field).toHaveAccessibleDescription('Choose how the money went back.');
+  expect(await axeViolations(page)).toEqual([]);
+});

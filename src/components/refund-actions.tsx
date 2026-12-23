@@ -11,7 +11,7 @@ import { Badge, Button, Notice, SelectField, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, StepUpCancelled, unwrap, userMessage } from '@/lib/api';
 import { saveDocument } from '@/lib/hmo-documents';
 import {
-  ACTIONS, ACTION_REFUSALS, ACTION_STATUS, METHODS, PROOF_MAX_BYTES, formatMoney, methodName, refundName, scanProblem, type Refund,
+  ACTIONS, ACTION_REFUSALS, ACTION_STATUS, METHODS, PROOF_MAX_BYTES, formatMoney, formatReported, methodName, refundName, scanProblem, serverFailed, type Refund,
 } from '@/lib/refunds';
 import { useGuardedWrite } from '@/lib/useGuardedWrite';
 
@@ -126,7 +126,7 @@ export function useRefundActions({ clear, finish, reload }: { clear: () => void;
 
   const banner: ReactNode = guard.pending && unanswered && !target ? (
     <Notice tone="warning">
-      <p>No answer to your request for the {refundName(unanswered.refund)} ({short(unanswered.refund)}). It may or may not have gone through. Check the refund below; nothing else can be sent until this is settled.</p>
+      <p>No answer to your request for the {refundName(unanswered.refund)} ({short(unanswered.refund)}). It may or may not have gone through. Check the refund below. Until this is settled you cannot make or decide another request here; approving and rejecting refunds still works.</p>
       <div className="row-actions">
         <Button variant="secondary" onClick={() => { setError(null); setTarget(unanswered); }}>Try the same request again</Button>
         <Button variant="secondary" onClick={() => { guard.discard(); setUnanswered(null); reload(); }}>I have checked it</Button>
@@ -144,17 +144,17 @@ export function useRefundActions({ clear, finish, reload }: { clear: () => void;
             {target.type === 'reject' ? 'Nothing moves. Your reason is saved on the request.' : ACTIONS[target.kind].effect}
             {target.type === 'ask' ? ' Nothing happens until a different Finance person approves.' : null}
           </p>
+          {target.type === 'ask' ? null : <Asked refund={target.refund} actionId={target.actionId} />}
           {unknown ? <Notice tone="warning">We do not know if your request went through. Trying again sends the same request, so it cannot be applied twice.</Notice> : null}
-          {error && !Object.values(errors).some(Boolean) ? <Notice tone="error">{failureText(error)}</Notice> : null}
+          {error && !Object.values(errors).some(Boolean) && !(unknown && serverFailed(error)) ? <Notice tone="error">{failureText(error)}</Notice> : null}
           {unknown ? null : (
             <>
               {manual ? (
                 <>
-                  <SelectField label="How the money went back" value={fields.method} onChange={(e) => set({ method: e.target.value })} aria-invalid={errors.method ? true : undefined} required>
+                  <SelectField label="How the money went back" value={fields.method} onChange={(e) => set({ method: e.target.value })} error={errors.method} required>
                     <option value="">Choose one</option>
                     {Object.entries(METHODS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </SelectField>
-                  {errors.method ? <p className="field__error" role="alert">{errors.method}</p> : null}
                   <TextField label="Transaction reference" maxLength={100} required autoComplete="off" value={fields.reference} error={errors.reference} onChange={(e) => set({ reference: e.target.value })} />
                   <TextField label="Date sent" type="date" max={today()} required value={fields.returnedOn} error={errors.returnedOn} onChange={(e) => set({ returnedOn: e.target.value })} />
                   <TextField label="Proof (PDF, JPEG or PNG, up to 10 MB)" type="file" accept="application/pdf,image/jpeg,image/png" required error={errors.proof} onChange={(e) => set({ proof: e.target.files?.[0] ?? null })} />
@@ -181,6 +181,24 @@ export function useRefundActions({ clear, finish, reload }: { clear: () => void;
   );
 
   return { start, blocked, unanswered: banner, dialog: view };
+}
+
+/** What the person who asked recorded, so the approver sees it where they decide. */
+function Asked({ refund, actionId }: { refund: Refund; actionId: string }) {
+  const a = refund.actions.find((x) => x.id === actionId);
+  if (!a) return null;
+  return (
+    <dl className="details">
+      {a.provider_reported ? (
+        <><dt>Amount the provider named when asked</dt><dd>{formatReported(a.provider_reported)}</dd></>
+      ) : a.action === 'HANDLED_OUTSIDE' && refund.outside_books ? (
+        <><dt>Not in MediConnect&apos;s books</dt><dd>{formatReported(refund.outside_books)}</dd></>
+      ) : null}
+      {a.method ? <><dt>Method</dt><dd>{methodName(a.method)}</dd></> : null}
+      {a.reference ? <><dt>Reference</dt><dd>{a.reference}</dd></> : null}
+      {a.returned_on ? <><dt>{a.action === 'HANDLED_OUTSIDE' ? 'Date settled' : 'Date sent'}</dt><dd>{a.returned_on}</dd></> : null}
+    </dl>
+  );
 }
 
 function validate(t: Target, f: Fields): Errors {
@@ -281,6 +299,7 @@ export function RefundRequests({ refund, actions }: { refund: Refund; actions: R
               <dt>Reason</dt><dd>{a.reason}</dd>
               <dt>Asked</dt><dd>{formatDateTime(a.requested_at)} (Manila)</dd>
               <dt>Asked by (account ID)</dt><dd className="mono">{a.requested_by}</dd>
+              {a.provider_reported ? <><dt>Amount the provider named when asked</dt><dd>{formatReported(a.provider_reported)}</dd></> : null}
               {a.method ? <><dt>Method</dt><dd>{methodName(a.method)}</dd></> : null}
               {a.reference ? <><dt>Reference</dt><dd>{a.reference}</dd></> : null}
               {a.returned_on ? <><dt>{a.action === 'HANDLED_OUTSIDE' ? 'Date settled' : 'Date sent'}</dt><dd>{a.returned_on}</dd></> : null}

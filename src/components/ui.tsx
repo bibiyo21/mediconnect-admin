@@ -30,12 +30,13 @@ export function TextField({ label, hint, error, ...input }: InputHTMLAttributes<
   );
 }
 
-export function SelectField({ label, children, ...select }: SelectHTMLAttributes<HTMLSelectElement> & { label: string; children: ReactNode }) {
+export function SelectField({ label, error, children, ...select }: SelectHTMLAttributes<HTMLSelectElement> & { label: string; error?: string; children: ReactNode }) {
   const id = useId();
   return (
     <div className="field">
       <label htmlFor={id} className="field__label">{label}</label>
-      <select id={id} className="field__input" {...select}>{children}</select>
+      <select id={id} className="field__input" aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} {...select}>{children}</select>
+      {error ? <p id={`${id}-error`} className="field__error" role="alert">{error}</p> : null}
     </div>
   );
 }

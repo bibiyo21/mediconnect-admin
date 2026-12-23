@@ -1,5 +1,5 @@
 import { ApiError } from '@/lib/api';
-import { canComplete, completeRefusalText } from '@/lib/appointments';
+import { canComplete, completeRefusalText, noShowRefusalText } from '@/lib/appointments';
 import { describe, expect, it } from 'vitest';
 
 const refusal = (status: number, code: string, errors: Record<string, string[]> = {}) => new ApiError(status, { message: 'm', code, errors });
@@ -34,5 +34,12 @@ describe('completeRefusalText', () => {
     expect(completeRefusalText(refusal(403, 'FORBIDDEN'))).toBeNull();
     expect(completeRefusalText(refusal(422, 'VALIDATION_FAILED', { expected_status: ['bad'] }))).toBeNull();
     expect(completeRefusalText(new Error('network'))).toBeNull();
+  });
+});
+
+describe('a no-show for an online visit', () => {
+  it('join_not_proven gets plain words; other refusals do not', () => {
+    expect(noShowRefusalText(new ApiError(409, { message: 'm', code: 'INVALID_STATE_TRANSITION', reason_code: 'join_not_proven' }))).toContain('online visit');
+    expect(noShowRefusalText(refusal(409, 'INVALID_STATE_TRANSITION'))).toBeNull();
   });
 });

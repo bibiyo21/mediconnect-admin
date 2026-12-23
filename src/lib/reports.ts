@@ -88,6 +88,10 @@ export function formatMoney(row: MoneyRow): string {
   return row.formatted ?? formatMinor(row.amount, row.currency);
 }
 
+/** The provider may name no usable currency; then there is nothing to format with, so the number is shown as it is. */
+export const outsideAmount = (row: { amount: number; formatted: string | null }) => row.formatted ?? `${row.amount}, no currency named`;
+
+export const OUTSIDE_BOOKS_NOTE = 'Refunds requested in this period where the payment provider shows money that MediConnect\'s books do not: another return, or a named amount that was not recorded.';
 export const BOOKING_NOTE = 'Bookings made in this period, shown in the status each one has now.';
 export const CAPTURED_NOTE = 'Gross: payments taken in this period, before any refunds. This is not net revenue. It includes payments that were returned in full.';
 export const REFUNDS_NOTE = 'Refunds requested in this period, shown by their state now. A refund can fall in a later period than its payment, and rejected or failed refunds are listed too. This is not net revenue.';

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ClinicPaymentCard } from '@/components/ClinicPayment';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, unwrap, userMessage } from '@/lib/api';
-import { addDays, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, patientName, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
+import { addDays, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, noShowRefusalText, patientName, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
 import { formatMoney, outcomeUnknown } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
 
@@ -121,8 +121,11 @@ export default function Appointment() {
       const status = e instanceof ApiError ? e.status : null;
       const refused = code === 'INVALID_STATE_TRANSITION' || code === 'SLOT_UNAVAILABLE' || status === 404;
       const changed = attempt.kind === 'complete' ? completeRefusalText(e) : null;
+      const unproven = attempt.kind === 'no_show' ? noShowRefusalText(e) : null;
       if (code === 'IDEMPOTENCY_AUTHORITY_CHANGED' || (earlier && status === 403)) {
         finish({ tone: 'warning', text: 'Your access changed. Your earlier request may have gone through. Check this appointment before doing anything else.' });
+      } else if (unproven) {
+        finish({ tone: 'warning', text: unproven });
       } else if (changed) {
         // The visit is no longer what the page showed: say what it is now and read it again.
         finish({ tone: 'warning', text: earlier ? `${changed} Your earlier request may be what changed this.` : changed });

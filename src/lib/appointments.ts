@@ -48,3 +48,10 @@ export function completeRefusalText(error: unknown): string | null {
   if (!current || !(current in APPOINTMENT_STATUS)) return null;
   return `This visit is now ${APPOINTMENT_STATUS[current as AppointmentStatus].label.toLowerCase()}.`;
 }
+
+/** A no-show the server cannot allow yet: nothing records who joined an online visit (409 `join_not_proven`). */
+export function noShowRefusalText(error: unknown): string | null {
+  return error instanceof ApiError && error.status === 409 && error.reasonCode === 'join_not_proven'
+    ? 'A no-show cannot be recorded for an online visit yet, because MediConnect does not record who joined. Nothing was changed.'
+    : null;
+}

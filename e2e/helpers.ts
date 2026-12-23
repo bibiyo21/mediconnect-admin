@@ -74,6 +74,10 @@ export const operationalReport = {
       { status: 'SUCCEEDED', currency: 'PHP', count: 1, amount: 50_000, formatted: '₱500.00' },
       { status: 'REJECTED', currency: 'PHP', count: 1, amount: 80_000, formatted: '₱800.00' },
     ],
+    outside_books: [
+      { currency: 'PHP', count: 1, amount: 45_000, formatted: '₱450.00' },
+      { currency: '', count: 2, amount: 500, formatted: null },
+    ],
   },
 };
 

@@ -60,7 +60,20 @@ export const REVIEW_REASONS: Record<ReviewReason, { label: string; text: string 
     label: 'Reported again after it was handled',
     text: 'The payment provider reported money again for an entry already handled outside MediConnect. Nothing was booked. Check with the provider.',
   },
+  REPORTED_AFTER_CLOSE: { label: 'Amount named after closing', text: 'The provider named an amount after this entry was closed.' },
 };
+
+/**
+ * The wording for a flagged refund. "Returned more than once" with nothing outside the books yet means the second
+ * return may still be on its way: Finance must not be told to settle it.
+ */
+export function reviewOf({ review_reason, outside_books }: Pick<Refund, 'review_reason' | 'outside_books'>) {
+  if (!review_reason) return null;
+  const why = REVIEW_REASONS[review_reason];
+  return review_reason === 'RETURNED_TWICE' && !outside_books
+    ? { ...why, text: 'A second return may be on its way. Do not settle anything yet. MediConnect keeps asking the provider.' }
+    : why;
+}
 
 export const METHODS = { BANK_TRANSFER: 'Bank transfer', E_WALLET: 'E-wallet', CASH: 'Cash', CHECK: 'Check', OTHER: 'Other' } as const;
 
@@ -82,6 +95,7 @@ export const ACTION_REFUSALS: Record<string, string> = {
   amount_reported: 'The payment provider has named an amount for this entry, so it cannot be closed.',
   requester_not_eligible: 'The person who made this request may no longer ask for it. Reject it, and let someone else ask again.',
   new_return: 'Another return appeared. Reject this request and ask again.',
+  amount_changed: 'The provider now names another amount. Reject this request and ask again.',
 };
 
 export const PROOF_MAX_BYTES = 10 * 1024 * 1024;
@@ -153,12 +167,20 @@ export function formatMoney({ amount, currency }: Refund['amount']): string {
 }
 
 /** An amount the provider named. Another currency may not count in hundredths, so it is shown as received. */
-export const formatReported = (money: Refund['amount']) =>
-  money.currency === 'PHP' ? formatMoney(money) : `${money.amount} ${money.currency} (in the currency's smallest unit)`;
+export const formatReported = (money: Refund['amount']) => {
+  if (!money.currency) return `${money.amount}, no currency named`;
+  return money.currency === 'PHP' ? formatMoney(money) : `${money.amount} ${money.currency} (in the currency's smallest unit)`;
+};
 
-/** A closed entry that Finance settled elsewhere is not one with "no money". */
-export const statusOf = (refund: Pick<Refund, 'status' | 'handled_outside_at'>) =>
-  refund.status === 'CLOSED' && refund.handled_outside_at ? { label: 'Closed, handled outside', tone: STATUS.CLOSED.tone } : STATUS[refund.status];
+/** A closed entry that Finance settled elsewhere, or that the provider later named an amount for, is not one with "no money". */
+export const statusOf = (refund: Pick<Refund, 'status' | 'handled_outside_at' | 'provider_reported'>) => {
+  if (refund.status !== 'CLOSED') return STATUS[refund.status];
+  if (refund.handled_outside_at) return { label: 'Closed, handled outside', tone: STATUS.CLOSED.tone };
+  return refund.provider_reported ? { label: 'Closed, amount named later', tone: 'warning' as const } : STATUS.CLOSED;
+};
+
+/** A 5xx. Beside "we do not know if it went through", "please try again" says nothing more. */
+export const serverFailed = (error: unknown) => error instanceof ApiError && error.code !== 'DEPENDENCY_UNAVAILABLE' && (error.status >= 500 || error.code === 'SERVER_ERROR');
 
 /** The request may or may not have been applied: keep its Idempotency-Key and only ever resend the same decision. */
 export function outcomeUnknown(error: unknown): boolean {

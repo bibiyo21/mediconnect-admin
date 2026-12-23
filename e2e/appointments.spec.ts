@@ -482,3 +482,17 @@ test('complete: an online visit is completed by ending its consultation', async 
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
 });
+
+test('no-show refused for an online visit is explained in plain words and the appointment is read again', async ({ page }) => {
+  await openDetail(page);
+  let reads = 0;
+  page.on('request', (r) => { if (r.method() === 'GET' && DETAIL_URL.test(r.url())) reads += 1; });
+  await page.route(DESK_URL, (r) => r.fulfill(json(409, { success: false, message: 'x', errors: {}, code: 'INVALID_STATE_TRANSITION', reason_code: 'join_not_proven', request_id: null })));
+  await page.getByRole('button', { name: 'Mark as no-show' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Mark as no-show' }).click();
+  await expect(page.getByText('A no-show cannot be recorded for an online visit yet')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});

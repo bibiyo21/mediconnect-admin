@@ -7,8 +7,8 @@ import { useStepUp } from '@/components/StepUp';
 import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, newIdempotencyKey, prepareWrites, StepUpCancelled, unwrap, userMessage } from '@/lib/api';
 import {
-  CANCELLED_BY, CANCEL_REASONS, ELIGIBILITY, REVIEW_REASONS, STATUS,
-  formatMoney, formatReported, hasNoUsableAmount, isSetAside, outcomeUnknown, refundName, refundWhy, statusOf, whyNotDecidable, type Refund, type RefundStatus,
+  CANCELLED_BY, CANCEL_REASONS, ELIGIBILITY, STATUS,
+  formatMoney, formatReported, hasNoUsableAmount, isSetAside, outcomeUnknown, refundName, serverFailed, refundWhy, reviewOf, statusOf, whyNotDecidable, type Refund, type RefundStatus,
 } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
 
@@ -234,7 +234,7 @@ function Refunds() {
                 We do not know if your decision went through. Trying again sends the same request, so it cannot be decided twice.
               </Notice>
             ) : null}
-            {error && !reasonError ? <Notice tone="error">{failure(error)}</Notice> : null}
+            {error && !reasonError && !(unknown && serverFailed(error)) ? <Notice tone="error">{failure(error)}</Notice> : null}
             <TextField
               label="Reason" hint={isSetAside(open.refund) && open.decision === 'reject' ? 'Saved as a note on this refund and in the audit log. The patient does not see it.' : 'Kept in the audit log. The patient does not see it.'} maxLength={500} required
               value={reason} readOnly={Boolean(unknown) || busy} error={reasonError} onChange={(e) => setReason(e.target.value)}
@@ -284,7 +284,7 @@ function RefundCard({ refund, pending, onDecide, actions }: { refund: Refund; pe
   const kept = setAside && refund.status === 'REQUESTED' && Boolean(refund.decision_note);
   const c = refund.cancellation;
   const decidedAt = refund.approved_at ?? refund.rejected_at;
-  const why = refund.review_reason ? REVIEW_REASONS[refund.review_reason] : null;
+  const why = reviewOf(refund);
   const flaggedOn = refund.needs_review_at ? `${formatDateTime(refund.needs_review_at)} (Manila)` : '';
   // These two are about money already moved, so they come before anything that says none was.
   const overrides = refund.review_reason === 'RETURNED_TWICE' || refund.review_reason === 'REPORTED_AFTER_HANDLED';
