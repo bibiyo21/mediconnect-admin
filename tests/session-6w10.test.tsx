@@ -22,8 +22,11 @@ async function setup(page: 'mfa' | 'password') {
   const lib = await import('@/lib/session');
   const api = await import('@/lib/api');
   const Page = (await (page === 'mfa' ? import('@/app/mfa/setup/page') : import('@/app/(console)/account/password/page'))).default;
-  await act(async () => { render(<lib.SessionProvider><Page /></lib.SessionProvider>); await tick(); });
-  return { ...lib, ...api };
+  let view!: ReturnType<typeof render>;
+  await act(async () => { view = render(<lib.SessionProvider><Page /></lib.SessionProvider>); await tick(); });
+  // The router is mocked, so leaving the page is done here: the provider stays, the page goes.
+  const leavePage = () => act_(() => view.rerender(<lib.SessionProvider>{null}</lib.SessionProvider>));
+  return { ...lib, ...api, leavePage };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 30));
@@ -122,10 +125,27 @@ describe('recovery codes and another person (m-2)', () => {
   });
 
   it('says nothing once they were saved', async () => {
-    await setup('mfa');
+    const { leavePage } = await setup('mfa');
     await showCodes();
     await press('I have saved them, continue');
+    await leavePage();
     expect(screen.queryByText(LOST)).toBeNull();
+  });
+
+  it('says they were lost when the page is left without saving them', async () => {
+    const { leavePage } = await setup('mfa');
+    await showCodes();
+    await leavePage();
+    expect(screen.getByText(LOST)).toBeTruthy();
+  });
+
+  it('takes the setup key with them: the next person gets their own', async () => {
+    await setup('mfa');
+    await showCodes();
+    routes['POST /auth/mfa/totp/setup'] = ok({ secret: 'ZZZZYYYY', otpauth_uri: 'otpauth://totp/y' });
+    routes['GET /auth/me'] = MFA;
+    await comeBack();
+    expect(screen.getByLabelText('Setup key').textContent).toBe('ZZZZ YYYY');
   });
 });
 
@@ -171,6 +191,24 @@ describe('a save dropped by the session check (m-3)', () => {
 });
 
 describe('rules that had no test (m-5, n-5)', () => {
+  it('forgets a held save once the same person is confirmed', async () => {
+    let answer!: (reply: Reply) => void;
+    routes['GET /auth/me'] = me('ana');
+    routes['POST /auth/change-password'] = ok(null);
+    const { MOVED_ACCOUNT } = await setup('password');
+    type('Current password', 'synthetic-pass-1');
+    type('New password', 'synthetic-pass-2');
+    type('Confirm new password', 'synthetic-pass-2');
+    routes['GET /auth/me'] = () => new Promise<Reply>((resolve) => { answer = resolve; });
+    await comeBack();
+    await press('Change password');
+    await act_(() => answer(me('ana')));
+    expect(calls).toContain('POST /auth/change-password');
+    routes['GET /auth/me'] = me('ben');
+    await comeBack();
+    expect(screen.queryByText(MOVED_ACCOUNT)).toBeNull();
+  });
+
   const save = async (reply: Reply) => {
     routes['GET /auth/me'] = me('ana');
     routes['POST /auth/change-password'] = reply;
