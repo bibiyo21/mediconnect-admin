@@ -8,7 +8,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Notice } from '@/components/ui';
-import { api, ApiError, endSession, notConfirmed, setSessionCheck, SignInChanged, startSignIn, unwrap, type Account } from './api';
+import { api, ApiError, endSession, notConfirmed, setSessionCheck, SignInChanged, startSignIn, unwrap, writesUnsent, type Account } from './api';
 
 const CHECK_TIMEOUT_MS = 10_000;
 
@@ -22,7 +22,10 @@ interface SessionValue {
   setMfaChallengeId: (id: string | null) => void;
   /** A check is on its way: sign-in waits for it (see `refresh`). */
   checking: boolean;
-  refresh: () => Promise<void>;
+  /** Resolves with the id of the account the server names, or null. */
+  refresh: () => Promise<string | null>;
+  /** Recovery codes left the screen before anyone said they were saved: say so wherever the person lands. */
+  codesLost: () => void;
   /** Throws when the server could not end the session; the person is then still signed in. */
   signOut: () => Promise<void>;
   /** The server accepted a sign-in: tell other windows now, not after the check, which may fail. */
@@ -77,6 +80,7 @@ function unlessAborted(promise: Promise<void> | undefined, signal?: AbortSignal)
 }
 
 export const MOVED_ACCOUNT = 'Another account is now signed in here. Your last action was not carried out.';
+export const CODES_LOST = 'Recovery codes were closed before anyone confirmed they were saved. They cannot be shown again. If you lose your authenticator app, ask your system administrator to reset two-step verification.';
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>('loading');
@@ -122,10 +126,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const lifted = useRef<{ promise: Promise<void>; done: () => void } | null>(null);
   // Goes up when the covered page turns out to be somebody else's: everything on it is built again.
   const [page, setPage] = useState(0);
-  // A save or sign-out of this window was turned away because of who is signed in: said once, after the rebuild.
+  // A save or sign-out of this window was held or turned away over who is signed in. Said once, if it turns out
+  // to be somebody else.
   const refused = useRef(false);
+  const [lost, setLost] = useState(false);
+  const codesLost = useCallback(() => setLost(true), []);
   const [moved, setMoved] = useState(false);
-  const running = useRef<Promise<void> | null>(null);
+  const running = useRef<Promise<string | null> | null>(null);
   const failed = useRef(false);
   // The last answer was "signed in, MFA still to set up". It names no account, so a change there cannot be
   // compared: the page is covered and built again (review-6w9 m-1).
@@ -150,7 +157,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Sign-in waits for this check: an answer that arrives after the CSRF cookie was fetched would replace the
   // session the token belongs to (419). A check that hangs is therefore aborted, not just ignored, so its
   // late answer can no longer set cookies. Any new request sent before the cookies exist must be waited for too.
-  const refresh = useCallback((): Promise<void> => {
+  const refresh = useCallback((): Promise<string | null> => {
     const turn = ++latest.current;
     inFlight.current?.abort();
     const controller = (inFlight.current = new AbortController());
@@ -159,15 +166,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // A timer, not AbortSignal.any: Safari before 17.4 lacks it.
     const limit = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
     // A check that was replaced is over only when its replacement is.
-    const check = (async (): Promise<void> => {
+    const settled = async () => {
+      await running.current;
+      return who.current ?? null;
+    };
+    const check = (async (): Promise<string | null> => {
       try {
         const me = unwrap(await api.GET('/auth/me', { signal: controller.signal }));
-        if (turn !== latest.current) return void (await running.current);
+        if (turn !== latest.current) return settled();
         const covered = lifted.current !== null;
-        if (covered && who.current !== me.id) {
-          setPage((n) => n + 1);
-          setMoved(refused.current);
-        }
+        if (covered && who.current !== me.id) setPage((n) => n + 1);
+        if (typeof who.current === 'string' && who.current !== me.id) setMoved(refused.current || writesUnsent() > 0);
         refused.current = false;
         mfa.current = false;
         became(me.id, covered);
@@ -177,13 +186,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setStatus('signedIn');
         uncover();
       } catch (error) {
-        if (turn !== latest.current) return void (await running.current);
+        if (turn !== latest.current) return settled();
         const answer = error instanceof ApiError && error.status === 401 ? error : null;
         failed.current = !answer;
         running.current = null;
         if (answer) {
           const covered = lifted.current !== null;
           if (covered) setPage((n) => n + 1);
+          setMoved(false);
           refused.current = false;
           mfa.current = answer.code === 'MFA_REQUIRED';
           became(null, covered);
@@ -200,6 +210,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         clearTimeout(limit);
       }
       setChecking(false);
+      return who.current ?? null;
     })();
     running.current = check;
     return check;
@@ -221,8 +232,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Coming back to a signed-in tab checks again: the session may have ended, or another account may have
   // signed in. Not when signed out: a check then could replace the session a sign-in is about to use.
+  // MFA set-up too: recovery codes must not stay on screen for whoever signed in meanwhile (review-6w10 m-2).
   useEffect(() => {
-    if (status !== 'signedIn') return;
+    if (status !== 'signedIn' && status !== 'mfaSetupRequired') return;
     const onVisible = () => {
       if (document.visibilityState === 'visible') void refresh();
     };
@@ -269,9 +281,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const unsure = running.current !== null || failed.current;
         // Signed in but the account not known: a write waits for the check too.
         const unknown = mine === undefined && statusNow.current === 'signedIn';
-        if (!covered && !(write && ((typeof mine === 'string' && unsure) || unknown))) return undefined;
+        if (!covered && !(write && (((typeof mine === 'string' || mfa.current) && unsure) || unknown))) return undefined;
         return (async () => {
           if (write) {
+            // Marked before the wait: the check that drops this write is the one that says so.
+            refused.current = true;
             if (!running.current) void refresh();
             while (running.current) await running.current;
             if (failed.current || lifted.current) throw notConfirmed();
@@ -279,10 +293,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             // A read keeps its own time limit while it waits (review-6w9 m-3).
             await unlessAborted(covered?.promise, signal);
           }
-          if (who.current !== mine) {
-            if (write) refused.current = true;
-            throw new SignInChanged();
-          }
+          if (who.current !== mine) throw new SignInChanged();
         })();
       },
       changed,
@@ -295,7 +306,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (status === 'signedOut') return;
     const check = () => void refresh();
     const opened = channel.current;
-    if (status === 'signedIn') window.addEventListener('focus', check);
+    if (status === 'signedIn' || status === 'mfaSetupRequired') window.addEventListener('focus', check);
     const heard = () => changed();
     opened?.addEventListener('message', heard);
     return () => {
@@ -304,7 +315,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [status, refresh, changed]);
 
-  const value = useMemo(() => ({ status, account, mfaChallengeId, setMfaChallengeId, checking, refresh, signOut, announce }), [status, account, mfaChallengeId, checking, refresh, signOut, announce]);
+  const value = useMemo(() => ({ status, account, mfaChallengeId, setMfaChallengeId, checking, refresh, signOut, announce, codesLost }), [status, account, mfaChallengeId, checking, refresh, signOut, announce, codesLost]);
   return (
     <Ctx.Provider value={value}>
       {cover ? <Cover failed={cover === 'failed'} onRetry={() => void refresh()} /> : null}
@@ -313,6 +324,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           <div className="stack">
             <span>{MOVED_ACCOUNT}</span>
             <Button type="button" variant="secondary" onClick={() => setMoved(false)}>Dismiss</Button>
+          </div>
+        </Notice>
+      ) : null}
+      {lost && !cover ? (
+        <Notice tone="warning">
+          <div className="stack">
+            <span>{CODES_LOST}</span>
+            <Button type="button" variant="secondary" onClick={() => setLost(false)}>Dismiss</Button>
           </div>
         </Notice>
       ) : null}

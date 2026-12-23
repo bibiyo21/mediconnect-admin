@@ -90,8 +90,8 @@ export function mergeSummary(counts: Record<string, number>): string {
     nameLeftOut > 0 ? 'The old name was not kept, because another organization uses it. Check that organization.' : '',
     replaced ? `Ended at the destination and replaced by the other organization's record: ${replaced}.` : '',
     // `replaced_by_waiting_request` is the part of those counts whose replacement has not been reviewed yet.
-    waiting > 0 ? `Replacements that are still waiting requests: ${waiting}. They need review${unverified > 0 ? '' : '; nothing is verified until then'}.` : '',
-    unverified > 0 ? `Lapsed approvals at the destination replaced by a waiting request: ${unverified}. That request still needs review; nothing is verified until then.` : '',
+    waiting > 0 ? `Replacements that are still waiting requests: ${waiting}. They need review${unverified > 0 ? '' : '; those are not verified until then'}.` : '',
+    unverified > 0 ? `Lapsed approvals at the destination replaced by a waiting request: ${unverified}. That request still needs review; ${waiting > 0 ? 'those are' : 'it is'} not verified until then.` : '',
     longer > 0 ? `Waiting requests that asked for a longer period than the verified one that replaced them: ${longer}. Ask for them to be submitted again if still wanted.` : '',
     ended ? `Ended, because the destination already has a request or approval for the same place and start date: ${ended}.` : '',
     approval ? `Now also needs an approval (LOA), because the matching record did: ${approval}.` : '',

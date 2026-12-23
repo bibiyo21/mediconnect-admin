@@ -29,6 +29,10 @@ export class SignInChanged extends Error {
   }
 }
 
+/** Writes being prepared: a change of person now means they are dropped (review-6w10 m-3). */
+let preparing = 0;
+export const writesUnsent = () => preparing;
+
 export const stillSignIn = (number: number) => {
   if (number !== signIn) throw new SignInChanged();
 };
@@ -104,7 +108,12 @@ export const api = createApiClient({ baseUrl: API_URL, credentials: 'include', c
 /** Sanctum's CSRF cookie before a state-changing request. */
 export async function prepareWrites(): Promise<void> {
   const number = signIn;
-  await ensureCsrfCookie(API_URL);
+  preparing += 1;
+  try {
+    await ensureCsrfCookie(API_URL);
+  } finally {
+    preparing -= 1;
+  }
   // The cookie belongs to whoever is signed in now, so it cannot stop an earlier person's form.
   stillSignIn(number);
 }

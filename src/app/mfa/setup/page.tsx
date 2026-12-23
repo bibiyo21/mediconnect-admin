@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { SessionUnavailable } from '@/components/SessionUnavailable';
 import { Button, Notice, StateMessage, TextField } from '@/components/ui';
 import { api, prepareWrites, unwrap, userMessage } from '@/lib/api';
@@ -15,13 +15,35 @@ import { useSession } from '@/lib/session';
  */
 export default function MfaSetup() {
   const router = useRouter();
-  const { status, refresh } = useSession();
+  const { status, account, refresh, codesLost } = useSession();
   const { leave, leaving, leaveError } = useLeave();
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Whose codes these are, as the server said right after it gave them. Null: it could not say.
+  const [owner, setOwner] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const unsaved = useRef(false);
+
+  // Somebody else is here now (or may be): the codes and the key go. Adjusted while rendering, so they are never painted.
+  const notTheirs = recoveryCodes !== null && !asking && (owner === null ? status === 'signedIn' : status === 'mfaSetupRequired' || (status === 'signedIn' && account?.id !== owner));
+  if (notTheirs) {
+    setRecoveryCodes(null);
+    setSetup(null);
+    setCode('');
+  }
+
+  useEffect(() => {
+    if (recoveryCodes || !unsaved.current) return;
+    unsaved.current = false;
+    codesLost();
+  }, [recoveryCodes, codesLost]);
+  // The page itself can go too: built again for another account, or left for the sign-in page.
+  useEffect(() => () => {
+    if (unsaved.current) codesLost();
+  }, [codesLost]);
 
   useEffect(() => {
     if (status === 'signedOut') router.replace('/sign-in');
@@ -47,7 +69,12 @@ export default function MfaSetup() {
     try {
       await prepareWrites();
       const data = unwrap(await api.POST('/auth/mfa/totp/confirm', { body: { code: code.trim() } })) as { recovery_codes: string[] };
+      unsaved.current = true;
+      setAsking(true);
       setRecoveryCodes(data.recovery_codes);
+      // Learn whose session this is now, so a later change of person can be seen (review-6w10 m-2).
+      setOwner(await refresh());
+      setAsking(false);
     } catch (e) {
       setError(userMessage(e));
     } finally {
@@ -61,10 +88,11 @@ export default function MfaSetup() {
         <div className="auth__card stack">
           <h1>Save your recovery codes</h1>
           <p>Each code signs you in once if you lose your phone. Store them somewhere safe; they will not be shown again.</p>
+          <p className="muted">If you leave this page before saving them, ask your system administrator to reset two-step verification.</p>
           <ul className="codes" aria-label="Recovery codes">
             {recoveryCodes.map((c) => <li key={c}><code>{c}</code></li>)}
           </ul>
-          <Button onClick={async () => { await refresh(); router.replace('/'); }}>I have saved them, continue</Button>
+          <Button onClick={async () => { unsaved.current = false; await refresh(); router.replace('/'); }}>I have saved them, continue</Button>
         </div>
       </main>
     );

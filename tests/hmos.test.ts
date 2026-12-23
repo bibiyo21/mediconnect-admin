@@ -51,18 +51,18 @@ describe('mergeSummary', () => {
 
   it('says a replacement needs review only when the server counted one that is still waiting', () => {
     expect(mergeSummary({ replaced_hmo_clinic_accreditations: 2, replaced_by_waiting_request: 1 }))
-      .toBe('The organizations were merged. Ended at the destination and replaced by the other organization\'s record: 2 clinic accreditations. Replacements that are still waiting requests: 1. They need review; nothing is verified until then.');
+      .toBe('The organizations were merged. Ended at the destination and replaced by the other organization\'s record: 2 clinic accreditations. Replacements that are still waiting requests: 1. They need review; those are not verified until then.');
     expect(mergeSummary({ replaced_hmo_clinic_accreditations: 2, replaced_by_waiting_request: 0 })).not.toContain('review');
   });
 
   it('says a waiting request that replaced a lapsed row still needs review (review-7c2 m-3)', () => {
     expect(mergeSummary({ lapsed_replaced_by_waiting_request: 1 }))
-      .toBe('The organizations were merged. Lapsed approvals at the destination replaced by a waiting request: 1. That request still needs review; nothing is verified until then.');
+      .toBe('The organizations were merged. Lapsed approvals at the destination replaced by a waiting request: 1. That request still needs review; it is not verified until then.');
     expect(mergeSummary({ lapsed_replaced_by_waiting_request: 0 })).toBe('The organizations were merged.');
   });
 
-  it('says "nothing is verified until then" once when both kinds of replacement happened (review-6w6 n-6)', () => {
-    expect(mergeSummary({ replaced_hmo_clinic_accreditations: 1, replaced_by_waiting_request: 1, lapsed_replaced_by_waiting_request: 1 }).match(/nothing is verified until then/g)).toHaveLength(1);
+  it('says what is not verified once when both kinds of replacement happened (review-6w6 n-6)', () => {
+    expect(mergeSummary({ replaced_hmo_clinic_accreditations: 1, replaced_by_waiting_request: 1, lapsed_replaced_by_waiting_request: 1 }).match(/not verified until then/g)).toHaveLength(1);
   });
 
   it('gives the name left out its own reason: a third organization uses it', () => {

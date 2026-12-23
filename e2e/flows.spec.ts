@@ -304,3 +304,21 @@ for (const failure of ['a server error', 'no network']) {
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
   });
 }
+
+test('recovery codes go when somebody else signs in, and the page says how to get new ones', async ({ page }) => {
+  await mockApi(page, { session: 'mfaSetup' });
+  await page.goto('/mfa/setup');
+  await page.getByLabel('6-digit code').fill('123456', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Confirm' }).click();
+  await expect(page.getByText('ask your system administrator to reset two-step verification')).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+
+  // Another person in this browser, with no message between the windows: the next focus check finds them.
+  await page.route('**/api/v1/auth/me', (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': 'http://localhost:3001', 'Access-Control-Allow-Credentials': 'true' }, json: { success: true, data: { id: '01a1ec01-0000-7000-8000-00000000b0ff', email: 'other@example.test', roles: ['ADMIN'] }, meta: {} } }));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('Recovery codes were closed before anyone confirmed')).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Recovery codes' })).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+});
