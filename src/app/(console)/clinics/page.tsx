@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, fieldError, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import type { ClinicSummary } from '@/lib/clinics';
@@ -52,6 +52,12 @@ function NewClinic({ onCreated }: { onCreated: () => void }) {
   const [form, setForm] = useState({ orgName: '', orgType: 'CLINIC_GROUP', name: '', locName: '', address: '', city: '', phone: '' });
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  // A late answer must not move whoever is on the screen now.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
 
   if (!open) return <div><Button variant="secondary" onClick={() => setOpen(true)}>Add a clinic</Button></div>;
@@ -67,6 +73,7 @@ function NewClinic({ onCreated }: { onCreated: () => void }) {
         name: form.name.trim(),
         location: { name: form.locName.trim(), address_line1: form.address.trim(), city: form.city.trim(), phone: form.phone.trim() || null },
       } as never }));
+      if (!alive.current) return;
       onCreated();
       router.push(`/clinics/${(created as { id: string }).id}`);
     } catch (e) {

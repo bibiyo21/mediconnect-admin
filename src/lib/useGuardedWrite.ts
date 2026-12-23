@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStepUp } from '@/components/StepUp';
-import { newIdempotencyKey, prepareWrites, StepUpCancelled } from '@/lib/api';
+import { newIdempotencyKey, prepareWrites, signInNumber, StepUpCancelled, stillSignIn } from '@/lib/api';
 import { ApiError } from '@/lib/api';
 import { outcomeUnknown } from '@/lib/refunds';
 
@@ -58,12 +58,15 @@ export function useGuardedWrite() {
     const earlier = pendingRef.current?.kind === kind ? pendingRef.current : null;
     const attempt: Attempt = earlier ?? { kind, key: newIdempotencyKey(), body };
     let sent = false;
+    // The step-up dialog can stand open while the account changes: the whole write belongs to one sign-in.
+    const number = signInNumber();
     busyRef.current = true;
     setBusy(true);
     try {
       const value = await runWithStepUp(async () => {
         sent = false;
         await prepareWrites();
+        stillSignIn(number);
         sent = true;
         return send(attempt.key, attempt.body as B);
       });

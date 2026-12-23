@@ -6,11 +6,66 @@ import { ApiError, createApiClient, ensureCsrfCookie, newIdempotencyKey, unwrap,
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1';
 
-export const api = createApiClient({ baseUrl: API_URL, credentials: 'include', csrf: true });
+/**
+ * The sign-in number: it goes up on every sign-in, sign-out and account change (lib/session.tsx calls
+ * `startSignIn`). Nothing sent or answered under an earlier number reaches the app: a write compares it after
+ * its CSRF request, every answer is compared again, and requests still open are aborted.
+ */
+let signIn = 0;
+const open = new Set<AbortController>();
+
+export const signInNumber = () => signIn;
+
+export function startSignIn(): void {
+  signIn += 1;
+  open.forEach((c) => c.abort());
+  open.clear();
+}
+
+export class SignInChanged extends Error {
+  constructor() {
+    super('Who is signed in changed, so this was stopped.');
+    this.name = 'SignInChanged';
+  }
+}
+
+export const stillSignIn = (number: number) => {
+  if (number !== signIn) throw new SignInChanged();
+};
+
+async function fetchForSignIn(input: RequestInfo | URL): Promise<Response> {
+  // openapi-fetch hands over one built Request.
+  const request = input as Request;
+  const number = signIn;
+  // Its own controller, aborted by `startSignIn` and by the caller's signal (no AbortSignal.any: Safari before 17.4).
+  const controller = new AbortController();
+  const stop = () => controller.abort(request.signal.reason);
+  if (request.signal.aborted) stop();
+  request.signal.addEventListener('abort', stop);
+  open.add(controller);
+  try {
+    const response = await fetch(request, { signal: controller.signal });
+    // Read the body now, so an account change while it arrives is seen too.
+    const body = await response.arrayBuffer();
+    stillSignIn(number);
+    return new Response(body.byteLength ? body : null, response);
+  } catch (error) {
+    stillSignIn(number);
+    throw error;
+  } finally {
+    open.delete(controller);
+    request.signal.removeEventListener('abort', stop);
+  }
+}
+
+export const api = createApiClient({ baseUrl: API_URL, credentials: 'include', csrf: true, fetch: fetchForSignIn });
 
 /** Sanctum's CSRF cookie before a state-changing request. */
-export function prepareWrites(): Promise<void> {
-  return ensureCsrfCookie(API_URL);
+export async function prepareWrites(): Promise<void> {
+  const number = signIn;
+  await ensureCsrfCookie(API_URL);
+  // The cookie belongs to whoever is signed in now, so it cannot stop an earlier person's form.
+  stillSignIn(number);
 }
 
 export { ApiError, newIdempotencyKey, unwrap };

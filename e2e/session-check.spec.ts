@@ -117,3 +117,45 @@ test('coming back to a tab shows the account that is signed in now, and keeps th
   await comeBack(page);
   await expect(page.locator('.console__account')).toContainText(/other@example\.test/);
 });
+
+const otherWindowChanged = (page: Page) => page.evaluate(() => { new BroadcastChannel('mediconnect-session').postMessage('changed'); });
+const addClinic = async (page: Page) => {
+  await mockApi(page);
+  await page.goto('/clinics');
+  await page.getByRole('button', { name: 'Add a clinic' }).click({ timeout: 60_000 });
+  await page.getByLabel('Organization name').fill('Synthetic Group');
+  await page.getByLabel('Clinic name').fill('Synthetic Clinic');
+  await page.getByLabel('First location name').fill('Main');
+  await page.getByLabel('Street address').fill('1 Test Street');
+  await page.getByLabel('City').fill('Makati');
+};
+
+test('another window changing who is signed in covers the form while the check fails (review-6w7 m-6)', async ({ page }) => {
+  await addClinic(page);
+  await page.route(ME, refuse(500));
+  await otherWindowChanged(page);
+  await expect(page.getByText(UNSURE)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create clinic' })).toHaveCount(0);
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('a late answer does not move the next person (review-6w7 m-6)', async ({ page }) => {
+  await addClinic(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/v1/admin/clinics', async (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    await held;
+    await answer(201, { success: true, data: { id: '01a1ec01-0000-7000-8000-00000000c009' }, meta: {}, message: null })(r).catch(() => {});
+  });
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/admin/clinics'));
+  await page.getByRole('button', { name: 'Create clinic' }).click();
+  await sent;
+  await page.route(ME, account({ id: '01a1ec01-0000-7000-8000-00000000a002', email: 'other@example.test' }));
+  await otherWindowChanged(page);
+  await expect(page.locator('.console__account')).toContainText(/other@example\.test/);
+  release();
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/\/clinics$/);
+});

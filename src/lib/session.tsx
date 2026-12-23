@@ -7,7 +7,7 @@
  * `unavailable`, never "signed out".
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, endSession, unwrap, type Account } from './api';
+import { api, ApiError, endSession, startSignIn, unwrap, type Account } from './api';
 
 const CHECK_TIMEOUT_MS = 10_000;
 
@@ -44,6 +44,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const latest = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
 
+  // Who the server last said is signed in here (undefined: not known). A change starts a new sign-in number.
+  const who = useRef<string | null | undefined>(undefined);
+  const became = useCallback((id: string | null) => {
+    if (who.current !== undefined && who.current !== id) startSignIn();
+    who.current = id;
+  }, []);
+
   // Sign-in waits for this check: an answer that arrives after the CSRF cookie was fetched would replace the
   // session the token belongs to (419). A check that hangs is therefore aborted, not just ignored, so its
   // late answer can no longer set cookies. Any new request sent before the cookies exist must be waited for too.
@@ -57,12 +64,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const me = unwrap(await api.GET('/auth/me', { signal: controller.signal }));
       if (turn !== latest.current) return;
+      became(me.id);
       setAccount(me);
       setStatus('signedIn');
     } catch (error) {
       if (turn !== latest.current) return;
       const answer = error instanceof ApiError && error.status === 401 ? error : null;
       if (answer) {
+        became(null);
         setAccount(null);
         setStatus(answer.code === 'MFA_REQUIRED' ? 'mfaSetupRequired' : 'signedOut');
       } else {
@@ -74,16 +83,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       clearTimeout(limit);
     }
     setChecking(false);
-  }, []);
+  }, [became]);
 
   const signOut = useCallback(async () => {
     await endSession();
     latest.current += 1;
     inFlight.current?.abort();
     setChecking(false);
+    became(null);
     setAccount(null);
     setStatus('signedOut');
-  }, []);
+  }, [became]);
 
   // Coming back to a signed-in tab checks again: the session may have ended, or another account may have
   // signed in. Not when signed out: a check then could replace the session a sign-in is about to use.
@@ -123,16 +133,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (known.current !== undefined && known.current !== identity) channel.current?.postMessage('changed');
     known.current = identity;
   }, [identity]);
-  // Only a signed-in window holds anything to drop, and a check while signed out could replace a sign-in.
+  // Only a signed-in or covered window holds anything to drop, and a check while signed out could replace a sign-in.
+  const covered = useRef(false);
   useEffect(() => {
-    if (status !== 'signedIn') return;
+    if (status === 'signedIn' || status === 'signedOut') covered.current = false;
+    if (status !== 'signedIn' && !covered.current) return;
     const check = () => void refresh();
+    // Another window says who is signed in changed: cover the page until the check answers. A check that fails
+    // leaves it covered ("Try again"), unlike a focus or tab-return check, which keeps the page.
+    const changed = () => {
+      covered.current = true;
+      startSignIn();
+      who.current = undefined;
+      // The other window already told everyone: no echo.
+      known.current = undefined;
+      setStatus('loading');
+      setAccount(null);
+      void refresh();
+    };
     const opened = channel.current;
     window.addEventListener('focus', check);
-    opened?.addEventListener('message', check);
+    opened?.addEventListener('message', changed);
     return () => {
       window.removeEventListener('focus', check);
-      opened?.removeEventListener('message', check);
+      opened?.removeEventListener('message', changed);
     };
   }, [status, refresh]);
 
