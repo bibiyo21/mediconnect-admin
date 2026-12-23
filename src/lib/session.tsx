@@ -62,6 +62,22 @@ function Cover({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
   );
 }
 
+/** Waits for `promise`, but no longer than the request's own signal allows. */
+function unlessAborted(promise: Promise<void> | undefined, signal?: AbortSignal): Promise<void> | undefined {
+  if (!signal || !promise) return promise;
+  return new Promise<void>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    void promise.then(() => {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    });
+  });
+}
+
+export const MOVED_ACCOUNT = 'Another account is now signed in here. Your last action was not carried out.';
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>('loading');
   const [account, setAccount] = useState<Account | null>(null);
@@ -106,8 +122,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const lifted = useRef<{ promise: Promise<void>; done: () => void } | null>(null);
   // Goes up when the covered page turns out to be somebody else's: everything on it is built again.
   const [page, setPage] = useState(0);
+  // A save or sign-out of this window was turned away because of who is signed in: said once, after the rebuild.
+  const refused = useRef(false);
+  const [moved, setMoved] = useState(false);
   const running = useRef<Promise<void> | null>(null);
   const failed = useRef(false);
+  // The last answer was "signed in, MFA still to set up". It names no account, so a change there cannot be
+  // compared: the page is covered and built again (review-6w9 m-1).
+  const mfa = useRef(false);
+
+  // Where the keyboard was when the page was covered; given back if the same page comes back.
+  const focusBack = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (cover || !focusBack.current) return;
+    if (focusBack.current.isConnected) focusBack.current.focus();
+    focusBack.current = null;
+  }, [cover]);
 
   const uncover = useCallback(() => {
     const held = lifted.current;
@@ -134,7 +164,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const me = unwrap(await api.GET('/auth/me', { signal: controller.signal }));
         if (turn !== latest.current) return void (await running.current);
         const covered = lifted.current !== null;
-        if (covered && who.current !== me.id) setPage((n) => n + 1);
+        if (covered && who.current !== me.id) {
+          setPage((n) => n + 1);
+          setMoved(refused.current);
+        }
+        refused.current = false;
+        mfa.current = false;
         became(me.id, covered);
         failed.current = false;
         running.current = null;
@@ -149,6 +184,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (answer) {
           const covered = lifted.current !== null;
           if (covered) setPage((n) => n + 1);
+          refused.current = false;
+          mfa.current = answer.code === 'MFA_REQUIRED';
           became(null, covered);
           setAccount(null);
           setStatus(answer.code === 'MFA_REQUIRED' ? 'mfaSetupRequired' : 'signedOut');
@@ -175,6 +212,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     running.current = null;
     setChecking(false);
     became(null);
+    mfa.current = false;
+    setMoved(false);
     setAccount(null);
     setStatus('signedOut');
     uncover();
@@ -206,9 +245,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     statusNow.current = status;
   }, [status]);
-  const changed = useCallback(() => {
-    if (statusNow.current === 'signedIn') {
+  const changed = useCallback((refusedWrite?: boolean) => {
+    if (refusedWrite) refused.current = true;
+    // `who`, not the rendered status: React may not have caught up with the last check yet (review-6w9 m-2).
+    if (typeof who.current === 'string' || mfa.current) {
       if (!lifted.current) {
+        focusBack.current = document.activeElement as HTMLElement | null;
         let done!: () => void;
         lifted.current = { promise: new Promise<void>((resolve) => (done = resolve)), done };
       }
@@ -221,20 +263,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setSessionCheck({
       account: () => (lifted.current ? null : (who.current ?? null)),
-      confirm: (write) => {
+      confirm: (write, signal) => {
         const mine = who.current;
         const covered = lifted.current;
         const unsure = running.current !== null || failed.current;
-        if (!covered && !(write && typeof mine === 'string' && unsure)) return undefined;
+        // Signed in but the account not known: a write waits for the check too.
+        const unknown = mine === undefined && statusNow.current === 'signedIn';
+        if (!covered && !(write && ((typeof mine === 'string' && unsure) || unknown))) return undefined;
         return (async () => {
           if (write) {
             if (!running.current) void refresh();
             while (running.current) await running.current;
             if (failed.current || lifted.current) throw notConfirmed();
           } else {
-            await covered?.promise;
+            // A read keeps its own time limit while it waits (review-6w9 m-3).
+            await unlessAborted(covered?.promise, signal);
           }
-          if (who.current !== mine) throw new SignInChanged();
+          if (who.current !== mine) {
+            if (write) refused.current = true;
+            throw new SignInChanged();
+          }
         })();
       },
       changed,
@@ -248,10 +296,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const check = () => void refresh();
     const opened = channel.current;
     if (status === 'signedIn') window.addEventListener('focus', check);
-    opened?.addEventListener('message', changed);
+    const heard = () => changed();
+    opened?.addEventListener('message', heard);
     return () => {
       window.removeEventListener('focus', check);
-      opened?.removeEventListener('message', changed);
+      opened?.removeEventListener('message', heard);
     };
   }, [status, refresh, changed]);
 
@@ -259,6 +308,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {cover ? <Cover failed={cover === 'failed'} onRetry={() => void refresh()} /> : null}
+      {moved && !cover ? (
+        <Notice tone="warning">
+          <div className="stack">
+            <span>{MOVED_ACCOUNT}</span>
+            <Button type="button" variant="secondary" onClick={() => setMoved(false)}>Dismiss</Button>
+          </div>
+        </Notice>
+      ) : null}
       <div key={page} hidden={cover !== null} inert={cover !== null} style={cover ? undefined : { display: 'contents' }}>
         {children}
       </div>

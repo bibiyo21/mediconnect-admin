@@ -98,6 +98,8 @@ type Session = 'signedIn' | 'signedOut' | 'mfaSetup';
  * cookie sessions; /auth/me tells it who is signed in).
  * `stepUpFirst`: sensitive admin calls answer STEP_UP_REQUIRED until /auth/mfa/step-up succeeds.
  */
+const password = 'Correct-horse-42';
+
 export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = false, roles = ['ADMIN'] }: { session?: Session; stepUpFirst?: boolean; roles?: string[] } = {}) {
   let state: Session = session;
   const me = { ...admin, roles };
@@ -110,6 +112,9 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
 
   // Every console page asks for the unread count; e2e/notifications.spec.ts puts its own inbox over this.
   await page.route(/\/api\/v1\/notifications(\?.*)?$/, (r) => r.fulfill(ok([], { next_cursor: null, unread_count: 0 })));
+  await page.route('**/api/v1/notifications/unread-count', (r) => r.fulfill(ok({ unread_count: 0 })));
+  await page.route('**/api/v1/auth/change-password', (r) =>
+    r.fulfill(r.request().postDataJSON().current_password === password ? ok(null) : fail(422, 'VALIDATION_ERROR', 'Validation failed', { current_password: ['The password is incorrect.'] })));
   await page.route('**/sanctum/csrf-cookie', (r) => r.fulfill({ status: 204 }));
   await page.route('**/api/v1/auth/me', (r) =>
     state === 'signedIn' ? r.fulfill(ok(me)) : state === 'mfaSetup' ? r.fulfill(fail(401, 'MFA_REQUIRED', 'Set up two-step verification.')) : r.fulfill(fail(401, 'UNAUTHENTICATED', 'Unauthenticated.')),

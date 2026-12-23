@@ -36,7 +36,7 @@ describe('hmoMessage', () => {
 describe('mergeSummary', () => {
   it('names what was skipped and replaced, and stays quiet about zero and moved rows', () => {
     expect(mergeSummary({ hmo_plans: 3, skipped_hmo_memberships: 2, skipped_hmo_doctor_acceptance: 0, replaced_hmo_clinic_accreditations: 1 }))
-      .toBe('The organizations were merged. Not moved, because the destination already has one for the same card, or the same place and start date: 2 patient cards. Ended at the destination and replaced by the other organization\'s record: 1 clinic accreditation. A replacement that is still a waiting request needs review; nothing is verified until then.');
+      .toBe('The organizations were merged. Not moved, because the destination already has one for the same card, or the same place and start date: 2 patient cards. Ended at the destination and replaced by the other organization\'s record: 1 clinic accreditation.');
     expect(mergeSummary({ hmo_plans: 3 })).toBe('The organizations were merged.');
   });
 
@@ -44,9 +44,15 @@ describe('mergeSummary', () => {
     expect(mergeSummary({ ended_hmo_clinic_accreditations: 1, ended_hmo_doctor_acceptance: 2, ended_hmo_memberships: 0 }))
       .toBe('The organizations were merged. Ended, because the destination already has a request or approval for the same place and start date: 1 clinic accreditation, 2 doctor acceptances.');
     expect(mergeSummary({ replaced_hmo_clinic_accreditations: 1, replaced_longer_waiting_requests: 1 }))
-      .toBe('The organizations were merged. Ended at the destination and replaced by the other organization\'s record: 1 clinic accreditation. A replacement that is still a waiting request needs review; nothing is verified until then. Waiting requests that asked for a longer period than the verified one that replaced them: 1. Ask for them to be submitted again if still wanted.');
+      .toBe('The organizations were merged. Ended at the destination and replaced by the other organization\'s record: 1 clinic accreditation. Waiting requests that asked for a longer period than the verified one that replaced them: 1. Ask for them to be submitted again if still wanted.');
     expect(mergeSummary({ loa_required_kept_hmo_doctor_acceptance: 1 }))
       .toBe('The organizations were merged. Now also needs an approval (LOA), because the matching record did: 1 doctor acceptance.');
+  });
+
+  it('says a replacement needs review only when the server counted one that is still waiting', () => {
+    expect(mergeSummary({ replaced_hmo_clinic_accreditations: 2, replaced_by_waiting_request: 1 }))
+      .toBe('The organizations were merged. Ended at the destination and replaced by the other organization\'s record: 2 clinic accreditations. Replacements that are still waiting requests: 1. They need review; nothing is verified until then.');
+    expect(mergeSummary({ replaced_hmo_clinic_accreditations: 2, replaced_by_waiting_request: 0 })).not.toContain('review');
   });
 
   it('says a waiting request that replaced a lapsed row still needs review (review-7c2 m-3)', () => {
@@ -56,7 +62,7 @@ describe('mergeSummary', () => {
   });
 
   it('says "nothing is verified until then" once when both kinds of replacement happened (review-6w6 n-6)', () => {
-    expect(mergeSummary({ replaced_hmo_clinic_accreditations: 1, lapsed_replaced_by_waiting_request: 1 }).match(/nothing is verified until then/g)).toHaveLength(1);
+    expect(mergeSummary({ replaced_hmo_clinic_accreditations: 1, replaced_by_waiting_request: 1, lapsed_replaced_by_waiting_request: 1 }).match(/nothing is verified until then/g)).toHaveLength(1);
   });
 
   it('gives the name left out its own reason: a third organization uses it', () => {

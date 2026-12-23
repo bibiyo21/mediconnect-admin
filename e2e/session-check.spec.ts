@@ -210,3 +210,29 @@ test('a late answer does not move the next person (review-6w7 m-6)', async ({ pa
   await page.waitForTimeout(500);
   await expect(page).toHaveURL(/\/clinics$/);
 });
+
+test('the two-step set-up page is built again when another window changes who is signed in (review-6w9 m-1)', async ({ page }) => {
+  await mockApi(page, { session: 'mfaSetup' });
+  await page.goto('/mfa/setup');
+  await page.getByLabel('6-digit code').fill('654321', { timeout: 60_000 });
+  await page.route(ME, refuse(500));
+  await otherWindowChanged(page);
+  await expect(page.getByText(COVER_FAILED)).toBeVisible();
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+  await page.unroute(ME);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByLabel('6-digit code')).toHaveValue('');
+});
+
+test('a save turned away for another account says so once (review-6w9 m-4)', async ({ page }) => {
+  await addClinic(page);
+  await page.route('**/api/v1/admin/clinics', (r) => (r.request().method() === 'POST' ? refuse(409, 'ACCOUNT_CHANGED')(r) : r.fallback()));
+  await page.route(ME, account({ id: '01a1ec01-0000-7000-8000-00000000a002', email: 'other@example.test' }));
+  await page.getByRole('button', { name: 'Create clinic' }).click();
+  await expect(page.getByText('Another account is now signed in here. Your last action was not carried out.')).toBeVisible();
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+  await page.getByRole('button', { name: 'Dismiss' }).press('Enter');
+  await expect(page.getByText('Your last action was not carried out.')).toHaveCount(0);
+});

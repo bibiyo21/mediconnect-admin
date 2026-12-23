@@ -6,7 +6,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ApiError } from '@/lib/api';
-import { fetchNotifications, REQUEST_TIMEOUT_MS } from '@/lib/notifications';
+import { fetchUnreadCount, REQUEST_TIMEOUT_MS } from '@/lib/notifications';
 import { useSession } from '@/lib/session';
 
 export interface Unread {
@@ -31,8 +31,8 @@ export function useUnreadCount(pathname: string): Unread {
       current?.abort();
       const mine = (current = new AbortController());
       const limit = setTimeout(() => mine.abort(), REQUEST_TIMEOUT_MS);
-      fetchNotifications(undefined, mine.signal)
-        .then((page) => { if (!mine.signal.aborted) setCount(page.unread); })
+      fetchUnreadCount(mine.signal)
+        .then((unread) => { if (!mine.signal.aborted) setCount(unread); })
         .catch((error) => {
           if (current !== mine) return;
           // A count that cannot be read is left out; the page itself says what went wrong.

@@ -95,6 +95,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           </nav>
           <div className="console__account">
             <span className="muted" title={account.roles.join(', ')}>{account.email ?? account.mobile_masked}</span>
+            <Link className="nav-link" href="/account/password" aria-current={pathname === '/account/password' ? 'page' : undefined}>Change password</Link>
             <Button variant="ghost" loading={leaving} onClick={() => void leave()}>Sign out</Button>
           </div>
         </header>

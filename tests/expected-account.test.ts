@@ -37,10 +37,10 @@ describe('X-Account-Id', () => {
   it('asks before a write and not before sign-out, and sends nothing when the answer is no', async () => {
     const { api, check, notConfirmed } = await setup();
     await api.POST('/auth/logout');
-    expect(check.confirm).toHaveBeenLastCalledWith(false);
+    expect(check.confirm).toHaveBeenLastCalledWith(false, expect.any(AbortSignal));
     check.confirm.mockImplementation(() => Promise.reject(notConfirmed()));
     await expect(api.POST('/admin/clinics', { body: {} as never })).rejects.toThrow('nothing was sent');
-    expect(check.confirm).toHaveBeenLastCalledWith(true);
+    expect(check.confirm).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
     expect(sent).toHaveLength(1);
   });
 

@@ -38,9 +38,9 @@ export interface SessionCheck {
   /** The last confirmed account, sent as X-Account-Id: a safety check, never a sign-in. Null: leave it out. */
   account: () => string | null;
   /** Nothing when the request may go now; a write waits for a running session check, any request for the cover. */
-  confirm: (write: boolean) => Promise<void> | undefined;
+  confirm: (write: boolean, signal?: AbortSignal) => Promise<void> | undefined;
   /** The server says another account is signed in (409 ACCOUNT_CHANGED). */
-  changed: () => void;
+  changed: (refusedWrite?: boolean) => void;
 }
 
 let session: SessionCheck | null = null;
@@ -67,7 +67,7 @@ async function fetchForSignIn(input: RequestInfo | URL): Promise<Response> {
     // Not on the check itself: it must be able to learn who is signed in.
     if (session && !path.endsWith('/auth/me')) {
       // Signing out is never held back: the header already stops it from ending somebody else's session.
-      const wait = session.confirm(request.method !== 'GET' && !path.endsWith('/auth/logout'));
+      const wait = session.confirm(request.method !== 'GET' && !path.endsWith('/auth/logout'), controller.signal);
       if (wait) await wait;
       stillSignIn(number);
       const account = session.account();
@@ -78,7 +78,7 @@ async function fetchForSignIn(input: RequestInfo | URL): Promise<Response> {
     const body = await response.arrayBuffer();
     stillSignIn(number);
     if (response.status === 409 && errorCode(body) === 'ACCOUNT_CHANGED') {
-      session?.changed();
+      session?.changed(request.method !== 'GET');
       throw new SignInChanged();
     }
     return new Response(body.byteLength ? body : null, response);

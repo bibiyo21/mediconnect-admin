@@ -79,7 +79,7 @@ export function mergeSummary(counts: Record<string, number>): string {
     .join(', ');
   // A third organization holds the name, so it is not the destination that "already has" it.
   // `replaced_longer_waiting_requests` describes rows already counted elsewhere, so it gets its own sentence.
-  const { skipped_source_name_alias: nameLeftOut = 0, replaced_longer_waiting_requests: longer = 0, lapsed_replaced_by_waiting_request: unverified = 0, ...rows } = counts;
+  const { skipped_source_name_alias: nameLeftOut = 0, replaced_longer_waiting_requests: longer = 0, lapsed_replaced_by_waiting_request: unverified = 0, replaced_by_waiting_request: waiting = 0, ...rows } = counts;
   const skipped = list('skipped_', rows);
   const replaced = list('replaced_', rows);
   const ended = list('ended_', rows);
@@ -88,8 +88,9 @@ export function mergeSummary(counts: Record<string, number>): string {
     'The organizations were merged.',
     skipped ? `Not moved, because the destination already has one for the same card, or the same place and start date: ${skipped}.` : '',
     nameLeftOut > 0 ? 'The old name was not kept, because another organization uses it. Check that organization.' : '',
-    // The counts do not say whether the record that took its place is verified or still waiting (review-late n-2), so say both can be.
-    replaced ? `Ended at the destination and replaced by the other organization's record: ${replaced}. A replacement that is still a waiting request needs review${unverified > 0 ? '' : '; nothing is verified until then'}.` : '',
+    replaced ? `Ended at the destination and replaced by the other organization's record: ${replaced}.` : '',
+    // `replaced_by_waiting_request` is the part of those counts whose replacement has not been reviewed yet.
+    waiting > 0 ? `Replacements that are still waiting requests: ${waiting}. They need review${unverified > 0 ? '' : '; nothing is verified until then'}.` : '',
     unverified > 0 ? `Lapsed approvals at the destination replaced by a waiting request: ${unverified}. That request still needs review; nothing is verified until then.` : '',
     longer > 0 ? `Waiting requests that asked for a longer period than the verified one that replaced them: ${longer}. Ask for them to be submitted again if still wanted.` : '',
     ended ? `Ended, because the destination already has a request or approval for the same place and start date: ${ended}.` : '',

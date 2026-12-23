@@ -24,6 +24,10 @@ export async function fetchNotifications(cursor?: string, signal: AbortSignal = 
   return { items, next: meta?.next_cursor ?? null, unread: meta?.unread_count ?? null };
 }
 
+export async function fetchUnreadCount(signal: AbortSignal): Promise<number> {
+  return (unwrap(await api.GET('/notifications/unread-count', { signal })) as { unread_count: number }).unread_count;
+}
+
 export async function markRead(id: string): Promise<{ item: Notification; unread: number | null }> {
   await prepareWrites();
   const result = await api.POST('/notifications/{notificationId}/read', { params: { path: { notificationId: id } } });

@@ -24,6 +24,7 @@ async function inbox(page: Page, options: { empty?: boolean; fail?: boolean } = 
     }
     if (state.fail) return route.fulfill({ status: 500, json: { success: false, message: 'Server error.', errors: {}, code: 'SERVER_ERROR' } });
     const unread = options.empty ? 0 : state.read.length ? 0 : 1;
+    if (url.pathname.endsWith('/unread-count')) return ok({ unread_count: unread });
     if (url.searchParams.get('cursor') === 'two') return ok([note(3)], { next_cursor: null, unread_count: unread });
     return ok(options.empty ? [] : [note(1), note(2, { read_at: '2026-12-20T02:00:00Z' })], { next_cursor: options.empty ? null : 'two', unread_count: unread });
   });
