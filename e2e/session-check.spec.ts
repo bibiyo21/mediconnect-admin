@@ -217,7 +217,9 @@ test('a late answer does not move the next person (review-6w7 m-6)', async ({ pa
 test('the two-step set-up page is built again when another window changes who is signed in (review-6w9 m-1)', async ({ page }) => {
   await mockApi(page, { session: 'mfaSetup' });
   await page.goto('/mfa/setup');
-  await page.getByLabel('6-digit code').fill('654321', { timeout: 60_000 });
+  await page.getByLabel('Current password').fill('Correct-horse-42', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Show setup key' }).click();
+  await page.getByLabel('6-digit code').fill('654321');
   const down = refuse(500);
   await page.route(ME, down);
   await otherWindowChanged(page);
@@ -227,7 +229,8 @@ test('the two-step set-up page is built again when another window changes who is
   await page.unroute(ME, down);
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByText(COVER_FAILED)).toHaveCount(0);
-  await expect(page.getByLabel('6-digit code')).toHaveValue('');
+  await expect(page.getByLabel('6-digit code')).toHaveCount(0);
+  await expect(page.getByLabel('Current password')).toHaveValue('');
 });
 
 test('a save turned away for another account says so once (review-6w9 m-4)', async ({ page }) => {

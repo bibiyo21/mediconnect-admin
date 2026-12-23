@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { StaffMfaReset } from '@/components/StaffMfaReset';
 import { useStepUp } from '@/components/StepUp';
 import { Button, Card, Notice, PageHeader, StateMessage, TextField } from '@/components/ui';
 import { ROLES, StatusBadge } from '@/components/users';
@@ -26,6 +27,7 @@ export default function UserDetail() {
   const [actionError, setActionError] = useState<unknown>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState<'status' | 'roles' | null>(null);
+  const [resetFor, setResetFor] = useState<string | null>(null);
 
   if (loading && !user) return <StateMessage state="loading" message="Loading account" />;
   if (error || !shown) return <StateMessage state="error" message={userMessage(error)} onRetry={reload} />;
@@ -33,6 +35,10 @@ export default function UserDetail() {
   const isSelf = account?.id === shown.id;
   const canSuspend = hasRole(account, 'SUPER_ADMIN', 'ADMIN') && !isSelf;
   const canManageRoles = hasRole(account, 'SUPER_ADMIN') && !isSelf;
+  // SUPER_ADMIN only, never oneself; the server checks again and asks for a second Super Admin where the role needs it.
+  const canResetMfa = hasRole(account, 'SUPER_ADMIN') && !isSelf && shown.roles.some((r) => r !== 'PATIENT');
+  // Stays on screen after the reset, so its result can be read.
+  const showReset = canResetMfa && (shown.mfa_enrolled || resetFor === shown.id);
   const selectedRoles = roles ?? (shown.roles as Role[]);
   const suspended = shown.status === 'SUSPENDED';
 
@@ -128,6 +134,7 @@ export default function UserDetail() {
           </form>
         </Card>
       ) : null}
+      {showReset ? <StaffMfaReset key={shown.id} user={shown} onReset={() => { setResetFor(shown.id); setCurrent({ ...shown, mfa_enrolled: false }); }} /> : null}
       {isSelf ? <Notice>This is your own account. Changes to it are made by another administrator.</Notice> : null}
     </>
   );

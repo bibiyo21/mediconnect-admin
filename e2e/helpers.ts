@@ -130,7 +130,15 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     state = 'signedIn';
     return r.fulfill(ok({ user: admin, device_id: 'd1', mfa: { setup_required: false } }));
   });
-  await page.route('**/api/v1/auth/mfa/totp/setup', (r) => r.fulfill(ok({ secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauth_uri: 'otpauth://totp/MediConnect:admin%40example.test?secret=JBSWY3DPEHPK3PXP&issuer=MediConnect' })));
+  await page.route('**/api/v1/auth/mfa/totp/setup', (r) => r.fulfill(r.request().postDataJSON()?.current_password === password
+    ? ok({ secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauth_uri: 'otpauth://totp/MediConnect:admin%40example.test?secret=JBSWY3DPEHPK3PXP&issuer=MediConnect' })
+    : fail(422, 'VALIDATION_ERROR', 'Validation failed', { current_password: ['The password is incorrect.'] })));
+  await page.route('**/api/v1/auth/mfa/recovery-codes', (r) => {
+    if (needsStepUp(r)) return;
+    return r.fulfill(r.request().postDataJSON().current_password === password
+      ? ok({ recovery_codes: ['NEW1-NEW2', 'NEW3-NEW4', 'NEW5-NEW6', 'NEW7-NEW8'] })
+      : fail(422, 'VALIDATION_ERROR', 'Validation failed', { current_password: ['The password is incorrect.'] }));
+  });
   await page.route('**/api/v1/auth/mfa/totp/confirm', (r) => {
     state = 'signedIn';
     return r.fulfill(ok({ recovery_codes: ['A1B2-C3D4', 'E5F6-G7H8', 'J9K1-L2M3', 'N4P5-Q6R7'], tokens: null }));

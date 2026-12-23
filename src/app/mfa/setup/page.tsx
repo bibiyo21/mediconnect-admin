@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { SessionUnavailable } from '@/components/SessionUnavailable';
 import { Button, Notice, StateMessage, TextField } from '@/components/ui';
-import { api, prepareWrites, unwrap, userMessage } from '@/lib/api';
+import { api, fieldError, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import { useLeave } from '@/components/useLeave';
 import { useSession } from '@/lib/session';
 
@@ -19,6 +19,9 @@ export default function MfaSetup() {
   const { leave, leaving, leaveError } = useLeave();
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | undefined>();
+  const [starting, setStarting] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,17 +53,24 @@ export default function MfaSetup() {
     if (status === 'signedIn' && !recoveryCodes) router.replace('/');
   }, [status, router, recoveryCodes]);
 
-  useEffect(() => {
-    if (status !== 'mfaSetupRequired' || setup) return;
-    void (async () => {
-      try {
-        await prepareWrites();
-        setSetup(unwrap(await api.POST('/auth/mfa/totp/setup')) as { secret: string; otpauth_uri: string });
-      } catch (e) {
-        setError(userMessage(e));
-      }
-    })();
-  }, [status, setup]);
+  // The key is shown only after the current password (a session left open must not be enough).
+  const start = async (event: FormEvent) => {
+    event.preventDefault();
+    setStarting(true);
+    setError(null);
+    setPasswordError(undefined);
+    try {
+      await prepareWrites();
+      setSetup(unwrap(await api.POST('/auth/mfa/totp/setup', { body: { current_password: password } })) as { secret: string; otpauth_uri: string });
+      setPassword('');
+    } catch (e) {
+      const wrong = fieldError(e, 'current_password');
+      if (wrong) setPasswordError(wrong);
+      else setError(userMessage(e));
+    } finally {
+      setStarting(false);
+    }
+  };
 
   const confirm = async (event: FormEvent) => {
     event.preventDefault();
@@ -88,7 +98,7 @@ export default function MfaSetup() {
         <div className="auth__card stack">
           <h1>Save your recovery codes</h1>
           <p>Each code signs you in once if you lose your phone. Store them somewhere safe; they will not be shown again.</p>
-          <p className="muted">If you leave this page before saving them, ask your system administrator to reset two-step verification.</p>
+          <p className="muted">If you leave this page before saving them, make a new set under &quot;Recovery codes&quot; in the console, or ask a Super Admin to reset two-step verification.</p>
           <ul className="codes" aria-label="Recovery codes">
             {recoveryCodes.map((c) => <li key={c}><code>{c}</code></li>)}
           </ul>
@@ -100,12 +110,19 @@ export default function MfaSetup() {
 
   return (
     <main id="content" className="auth">
-      <form className="auth__card stack" onSubmit={confirm}>
+      <form className="auth__card stack" method="post" onSubmit={(e) => void (setup ? confirm(e) : start(e))}>
         <h1>Set up two-step verification</h1>
         <p className="muted">Console accounts need an authenticator app (for example Google Authenticator or Microsoft Authenticator).</p>
         {status === 'unavailable' ? <SessionUnavailable /> : null}
         {error ? <Notice tone="error">{error}</Notice> : null}
-        {!setup && !error && status !== 'unavailable' ? <StateMessage state="loading" message="Preparing your setup key" /> : null}
+        {!setup && status === 'loading' ? <StateMessage state="loading" message="Checking your sign-in" /> : null}
+        {!setup && status === 'mfaSetupRequired' ? (
+          <>
+            <p>Enter your current password to see your setup key.</p>
+            <TextField label="Current password" type="password" autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} error={passwordError} required />
+            <Button type="submit" loading={starting}>Show setup key</Button>
+          </>
+        ) : null}
         {setup ? (
           <>
             <ol className="steps">

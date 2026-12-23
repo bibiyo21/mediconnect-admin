@@ -22,8 +22,7 @@ async function open(page: Page, caller: (typeof callers)[number]) {
   await mockApi(page, caller.options);
   await page.goto(caller.path);
   await expect(page.getByRole('heading', { level: 1, name: caller.heading })).toBeVisible({ timeout: 60_000 });
-  // MFA setup sends its own CSRF request on load: let it finish before a test changes that route.
-  if (caller.path === '/mfa/setup') await expect(page.getByLabel('Setup key')).toBeVisible();
+  if (caller.path === '/mfa/setup') await expect(page.getByLabel('Current password')).toBeVisible();
 }
 
 const signOut = (page: Page) => page.getByRole('button', { name: 'Sign out', exact: true }).click();

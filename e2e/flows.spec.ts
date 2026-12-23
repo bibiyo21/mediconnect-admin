@@ -1,5 +1,10 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { axeViolations, DOCTOR_ID, expectNoHorizontalScroll, mockApi, users } from './helpers';
+
+async function showSetupKey(page: Page) {
+  await page.getByLabel('Current password').fill('Correct-horse-42', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Show setup key' }).click();
+}
 
 test('sign in: wrong password, then password and authenticator code', async ({ page }) => {
   await mockApi(page, { session: 'signedOut' });
@@ -25,6 +30,7 @@ test('sign in: wrong password, then password and authenticator code', async ({ p
 test('MFA setup shows the key, confirms, then shows recovery codes once', async ({ page }) => {
   await mockApi(page, { session: 'mfaSetup' });
   await page.goto('/mfa/setup');
+  await showSetupKey(page);
   await expect(page.getByLabel('Setup key')).toHaveText('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP', { timeout: 60_000 });
   await page.getByLabel('6-digit code').fill('123456');
   await page.getByRole('button', { name: 'Confirm' }).click();
@@ -308,9 +314,10 @@ for (const failure of ['a server error', 'no network']) {
 test('recovery codes go when somebody else signs in, and the page says how to get new ones', async ({ page }) => {
   await mockApi(page, { session: 'mfaSetup' });
   await page.goto('/mfa/setup');
+  await showSetupKey(page);
   await page.getByLabel('6-digit code').fill('123456', { timeout: 60_000 });
   await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(page.getByText('ask your system administrator to reset two-step verification')).toBeVisible();
+  await expect(page.getByText('ask a Super Admin to reset two-step verification')).toBeVisible();
   await expectNoHorizontalScroll(page);
   expect(await axeViolations(page)).toEqual([]);
 
@@ -319,6 +326,10 @@ test('recovery codes go when somebody else signs in, and the page says how to ge
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('Recovery codes were closed before anyone confirmed')).toBeVisible();
   await expect(page.getByRole('list', { name: 'Recovery codes' })).toHaveCount(0);
+  // The console opens for the other account: scan the page only once it has arrived, not in the middle of the move.
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible({ timeout: 60_000 });
+  await expect(page).toHaveTitle(/MediConnect/);
   await expectNoHorizontalScroll(page);
   expect(await axeViolations(page)).toEqual([]);
 });

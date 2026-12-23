@@ -28,7 +28,7 @@
 .brand-mark { flex-shrink: 0; display: block; }
 .auth__logo { margin-bottom: calc(-1 * var(--space-1)); }
 .console__nav { display: flex; flex-wrap: wrap; gap: var(--space-1); flex: 1; min-width: 0; }
-.console__account { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-small); }
+.console__account { flex-wrap: wrap; display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-small); }
 .console__main { max-width: var(--size-content-max); margin: 0 auto; padding: var(--space-6); display: flex; flex-direction: column; gap: var(--space-6); }
 .nav-link { display: inline-flex; align-items: center; min-height: var(--size-touch-target); padding: 0 var(--space-3); border-radius: var(--radius-md); color: var(--color-text-secondary); text-decoration: none; font-weight: var(--font-weight-label); border-bottom: 2px solid transparent; }
 .nav-link:hover { color: var(--color-text-primary); background: var(--color-background); }
@@ -104,6 +104,7 @@
 details > summary { cursor: pointer; min-height: var(--size-touch-target); display: flex; align-items: center; font-weight: var(--font-weight-label); color: var(--color-primary); }
 
 .outcome:empty { display: none; }
+.outcome, .details a, .card p, .dialog p { overflow-wrap: anywhere; }
 
 /* States */
 .state { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-4); text-align: center; color: var(--color-text-muted); }

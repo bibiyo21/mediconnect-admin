@@ -26,6 +26,7 @@ async function setup(page: 'mfa' | 'password') {
   await act(async () => { view = render(<lib.SessionProvider><Page /></lib.SessionProvider>); await tick(); });
   // The router is mocked, so leaving the page is done here: the provider stays, the page goes.
   const leavePage = () => act_(() => view.rerender(<lib.SessionProvider>{null}</lib.SessionProvider>));
+  if (page === 'mfa') await showKey();
   return { ...lib, ...api, leavePage };
 }
 
@@ -71,6 +72,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The setup key is asked for with the current password (6P-4). */
+async function showKey() {
+  type('Current password', 'synthetic-pass-1');
+  await press('Show setup key');
+}
+
 const showCodes = async () => {
   type('6-digit code', '123456');
   await press('Confirm');
@@ -86,7 +93,7 @@ describe('recovery codes and another person (m-2)', () => {
     await comeBack();
     expect(codes()).toBeNull();
     expect(screen.getByText(LOST)).toBeTruthy();
-    expect(screen.getByText(/ask your system administrator/)).toBeTruthy();
+    expect(screen.getByText(/ask a Super Admin to reset/)).toBeTruthy();
   });
 
   it('also for somebody who still has to set up two-step verification', async () => {
@@ -145,6 +152,8 @@ describe('recovery codes and another person (m-2)', () => {
     routes['POST /auth/mfa/totp/setup'] = ok({ secret: 'ZZZZYYYY', otpauth_uri: 'otpauth://totp/y' });
     routes['GET /auth/me'] = MFA;
     await comeBack();
+    expect(screen.queryByLabelText('Setup key')).toBeNull();
+    await showKey();
     expect(screen.getByLabelText('Setup key').textContent).toBe('ZZZZ YYYY');
   });
 });

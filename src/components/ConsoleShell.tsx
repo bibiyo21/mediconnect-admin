@@ -14,6 +14,7 @@ import { useLeave } from './useLeave';
 const NAV = [
   { href: '/', label: 'Overview', roles: ['SUPER_ADMIN', 'ADMIN', 'MEDICAL_ADMIN', 'SUPPORT_AGENT'] },
   { href: '/users', label: 'Users', roles: ['SUPER_ADMIN', 'ADMIN', 'MEDICAL_ADMIN', 'SUPPORT_AGENT'] },
+  { href: '/role-requests', label: 'Approvals', roles: ['SUPER_ADMIN'] }, // roles.manage: two-person role and two-step changes
   { href: '/clinics', label: 'Clinics', roles: ['SUPER_ADMIN', 'ADMIN', 'CLINIC_MANAGER', 'CLINIC_STAFF'] },
   { href: '/appointments', label: 'Appointments', roles: ['CLINIC_MANAGER', 'CLINIC_STAFF'] },
   { href: '/doctors', label: 'Doctors', roles: ['SUPER_ADMIN', 'MEDICAL_ADMIN'] },
@@ -96,6 +97,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           <div className="console__account">
             <span className="muted" title={account.roles.join(', ')}>{account.email ?? account.mobile_masked}</span>
             <Link className="nav-link" href="/account/password" aria-current={pathname === '/account/password' ? 'page' : undefined}>Change password</Link>
+            <Link className="nav-link" href="/account/recovery-codes" aria-current={pathname === '/account/recovery-codes' ? 'page' : undefined}>Recovery codes</Link>
             <Button variant="ghost" loading={leaving} onClick={() => void leave()}>Sign out</Button>
           </div>
         </header>
