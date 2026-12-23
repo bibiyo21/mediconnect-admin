@@ -250,3 +250,93 @@ test('Refunds is in the navigation only for roles that may approve', async ({ pa
   await page.reload();
   await expect(page.getByRole('link', { name: 'Refunds' })).toBeVisible();
 });
+
+// Money set aside for Finance (D-10d): a wrong amount or a second charge.
+const peso = (amount: number) => ({ amount, currency: 'PHP' });
+const setAside = (extra: object) => ({ ...refunds[0], reason_code: 'SERVICE_ISSUE', cancellation: null, requested_by: null, ...extra });
+const WRONG = setAside({ system_note: 'AMOUNT_MISMATCH', amount: peso(45_000), captured_amount: peso(45_000), expected_amount: peso(50_000) });
+const SECOND = setAside({ id: '01a1ee01-0000-7000-8000-0000000fd004', system_note: 'DUPLICATE_PAYMENT' });
+const ZERO = setAside({ id: '01a1ee01-0000-7000-8000-0000000fd005', system_note: 'AMOUNT_MISMATCH', amount: peso(0), captured_amount: peso(0), expected_amount: peso(50_000), can_decide: false });
+const CANCELLED = setAside({ id: '01a1ee01-0000-7000-8000-0000000fd006', system_note: null, reason_code: 'PAYMENT_CANCELLED_BY_PAYER', status: 'SUCCEEDED', can_decide: false });
+
+async function openSetAside(page: Page) {
+  await mockApi(page, { roles: ['FINANCE_OFFICER'], stepUpFirst: true });
+  let rows: Record<string, unknown>[] = [WRONG, SECOND, ZERO, CANCELLED];
+  await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => {
+    const status = new URL(r.request().url()).searchParams.get('status') ?? 'REQUESTED';
+    const data = rows.filter((x) => x.status === status);
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data, meta: { page: 1, per_page: 25, total: data.length, last_page: 1 }, message: null }) });
+  });
+  // Stands in for the decision: only the step-up refusal comes first, then the server's answer.
+  let steppedUp = false;
+  await page.route(/\/api\/v1\/admin\/refunds\/[^/]+\/(approve|reject)$/, (r) => {
+    if (!steppedUp) { steppedUp = true; return r.fulfill(error(403, 'STEP_UP_REQUIRED')); }
+    const [, id, action] = r.request().url().match(/refunds\/([^/]+)\/(approve|reject)$/)!;
+    const { reason } = r.request().postDataJSON() as { reason: string };
+    const updated = { ...rows.find((x) => x.id === id)!, decision_note: reason, ...(action === 'approve' ? { status: 'APPROVED', can_decide: false } : { needs_review_at: '2026-12-23T03:00:00Z' }) };
+    rows = rows.map((x) => ((x as { id: string }).id === id ? updated : x));
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: updated, meta: {}, message: null }) });
+  });
+  await page.goto('/refunds');
+  await expect(page.getByRole('button', { name: 'Approve ₱450.00 refund (0fd001)' })).toBeVisible({ timeout: 60_000 });
+}
+
+async function verify(page: Page) {
+  const stepUp = page.getByRole('dialog', { name: 'Confirm it is you' });
+  await stepUp.getByLabel('6-digit code').fill('123456');
+  await stepUp.getByRole('button', { name: 'Verify' }).click();
+}
+
+test('set-aside money shows received and expected apart, and a zero entry says why nobody can decide', async ({ page }) => {
+  await openSetAside(page);
+  const wrong = page.getByRole('region', { name: '₱450.00 refund (0fd001)' });
+  for (const text of ['Wrong amount received', 'Amount received₱450.00', 'Amount expected₱500.00']) await expect(wrong).toContainText(text);
+  await expect(page.getByRole('region', { name: '₱500.00 refund (0fd004)' })).toContainText('Second charge for one booking');
+  const zero = page.getByRole('region', { name: 'Refund with no usable amount (0fd005)' });
+  await expect(zero).toContainText('No usable amount reported');
+  await expect(zero).toContainText('Nobody can approve or reject this entry');
+  await expect(zero).not.toContainText('Someone else must');
+  await expect(zero.getByRole('button')).toHaveCount(0);
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('approving a wrong amount says all that was received goes back, before the step-up', async ({ page }) => {
+  await openSetAside(page);
+  await page.getByRole('button', { name: 'Approve ₱450.00 refund (0fd001)' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Approve this refund?' });
+  await expect(dialog).toContainText('Received ₱450.00, expected ₱500.00');
+  await expect(dialog).toContainText('returns all ₱450.00 that was received');
+  await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+  await dialog.getByLabel('Reason').fill(REASON);
+  await dialog.getByRole('button', { name: 'Approve refund' }).click();
+  await verify(page);
+  await expect(page.getByText('not refunded until the payment provider confirms')).toBeVisible();
+});
+
+test('rejecting set-aside money keeps it in the queue with the note and date', async ({ page }) => {
+  await openSetAside(page);
+  await page.getByRole('button', { name: 'Reject ₱450.00 refund (0fd001)' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Reject this refund?' });
+  await expect(dialog).toContainText('kept in the queue');
+  await expect(dialog).not.toContainText('Rejecting is final');
+  await dialog.getByLabel('Reason').fill('Waiting for the provider statement');
+  await dialog.getByRole('button', { name: 'Reject refund' }).click();
+  await verify(page);
+  await expect(page.getByText('was kept in the queue')).toBeVisible();
+  await expect(page.getByText('Rejected the')).toHaveCount(0);
+  const card = page.getByRole('region', { name: '₱450.00 refund (0fd001)' });
+  await expect(card).toContainText(/A rejection was recorded on .*23.*2026.*kept in the queue.*Waiting for the provider statement/);
+  await expect(card).not.toContainText('Automatic processing stopped');
+  await expect(card.getByRole('button', { name: 'Approve ₱450.00 refund (0fd001)' })).toBeVisible();
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});
+
+test('a refund of a cancelled payment has its own label', async ({ page }) => {
+  await openSetAside(page);
+  await page.getByLabel('Status').selectOption('SUCCEEDED');
+  await expect(page.getByRole('region', { name: '₱500.00 refund (0fd006)' })).toContainText('Money arrived for a payment the payer had cancelled');
+});

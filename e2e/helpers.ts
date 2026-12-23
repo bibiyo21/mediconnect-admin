@@ -46,7 +46,7 @@ const doctorBase = {
 // Refund approval (D-10b); synthetic identifiers only.
 const refundRow = (n: number, extra: object = {}) => ({
   id: `01a1ee01-0000-7000-8000-0000000fd00${n}`, payment_id: `01a1ee01-0000-7000-8000-00000000a00${n}`, appointment_id: `01a1ee01-0000-7000-8000-00000000b00${n}`,
-  amount: { amount: 50_000, currency: 'PHP' }, captured_amount: { amount: 50_000, currency: 'PHP' }, refund_percent: null, reason_code: 'PATIENT_CANCELLATION', status: 'REQUESTED', requested_by: '01a1ee01-0000-7000-8000-00000000c001', requested_at: '2026-12-01T02:00:00Z',
+  amount: { amount: 50_000, currency: 'PHP' }, captured_amount: { amount: 50_000, currency: 'PHP' }, expected_amount: { amount: 50_000, currency: 'PHP' }, system_note: null as string | null, refund_percent: null, reason_code: 'PATIENT_CANCELLATION', status: 'REQUESTED', requested_by: '01a1ee01-0000-7000-8000-00000000c001', requested_at: '2026-12-01T02:00:00Z',
   approved_by: null, approved_at: null, rejected_by: null, rejected_at: null, decision_note: null, needs_review_at: null, can_decide: true,
   cancellation: { cancelled_by: 'PATIENT', reason: 'SCHEDULE_CONFLICT', cancelled_at: '2026-12-01T02:00:00Z', starts_at: '2026-12-05T01:00:00Z', timezone: 'Asia/Manila', refund_eligibility: 'FULL' },
   ...extra,
@@ -285,6 +285,9 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     const [, id, action] = r.request().url().match(/refunds\/([^/]+)\/(approve|reject)$/) ?? [];
     const { reason } = r.request().postDataJSON() as { reason: string };
     const updated = { ...refundRows.find((x) => x.id === id)!, status: action === 'approve' ? 'APPROVED' : 'REJECTED', decision_note: reason, can_decide: false };
+    const held = refundRows.find((x) => x.id === id)!;
+    // Set-aside money is never dismissed: a rejection is only noted and the refund stays in the queue.
+    if (action === 'reject' && held.system_note) Object.assign(updated, { status: 'REQUESTED', needs_review_at: '2026-12-23T03:00:00Z', can_decide: true });
     refundRows = refundRows.map((x) => (x.id === id ? updated : x));
     return r.fulfill(ok(updated));
   });

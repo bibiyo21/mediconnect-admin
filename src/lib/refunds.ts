@@ -20,12 +20,32 @@ export const REFUND_REASONS: Record<Refund['reason_code'], string> = {
   DOCTOR_CANCELLATION: 'Doctor or clinic cancellation',
   LATE_PAYMENT_SLOT_LOST: 'Late payment, time already taken',
   CAPTURE_ON_CANCELLED_BOOKING: 'Payment taken for a cancelled booking',
+  PAYMENT_CANCELLED_BY_PAYER: 'Money arrived for a payment the payer had cancelled',
   SERVICE_ISSUE: 'Service issue',
   ADMIN: 'Raised by an administrator',
 };
 
-/** Only these are decided on this screen; the rest are handled manually (D-10a). */
-export const DECIDABLE_REASONS: Refund['reason_code'][] = ['PATIENT_CANCELLATION', 'DOCTOR_CANCELLATION'];
+const SET_ASIDE_REASONS: Record<NonNullable<Refund['system_note']>, string> = {
+  AMOUNT_MISMATCH: 'Wrong amount received',
+  DUPLICATE_PAYMENT: 'Second charge for one booking',
+};
+
+/** Money set aside for Finance (D-10d): it can only be returned in full, never dismissed. */
+export const isSetAside = (refund: Refund) => Boolean(refund.system_note);
+/** Set aside with no sum the provider could report: there is nothing to send back. */
+export const hasNoUsableAmount = (refund: Refund) => isSetAside(refund) && refund.amount.amount === 0;
+export const refundWhy = (refund: Refund) => (refund.system_note ? SET_ASIDE_REASONS[refund.system_note] : REFUND_REASONS[refund.reason_code]);
+export const refundName = (refund: Refund) => (hasNoUsableAmount(refund) ? 'refund with no usable amount' : `${formatMoney(refund.amount)} refund`);
+
+/** Why the server offers no decision (`can_decide` false on a waiting refund). The server decides; this only words it. */
+export function whyNotDecidable(refund: Refund): string {
+  if (hasNoUsableAmount(refund)) {
+    return 'The payment provider reported no usable amount, so there is no sum to return. Nobody can approve or reject this entry; it stays in the list. Check the payment with the payment provider.';
+  }
+  return isSetAside(refund) || refund.reason_code === 'PATIENT_CANCELLATION' || refund.reason_code === 'DOCTOR_CANCELLATION'
+    ? 'Someone else must decide this refund: you are connected to the cancellation, the appointment or the money.'
+    : 'This refund is handled manually and cannot be decided here.';
+}
 
 export const CANCELLED_BY: Record<NonNullable<Cancellation['cancelled_by']>, string> = {
   PATIENT: 'Patient', DOCTOR: 'Doctor', CLINIC: 'Clinic', SYSTEM: 'System',

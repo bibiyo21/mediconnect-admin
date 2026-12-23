@@ -5,8 +5,8 @@ import { useStepUp } from '@/components/StepUp';
 import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, newIdempotencyKey, prepareWrites, StepUpCancelled, unwrap, userMessage } from '@/lib/api';
 import {
-  CANCELLED_BY, CANCEL_REASONS, DECIDABLE_REASONS, ELIGIBILITY, REFUND_REASONS, STATUS,
-  formatMoney, outcomeUnknown, type Refund, type RefundStatus,
+  CANCELLED_BY, CANCEL_REASONS, ELIGIBILITY, STATUS,
+  formatMoney, hasNoUsableAmount, isSetAside, outcomeUnknown, refundName, refundWhy, whyNotDecidable, type Refund, type RefundStatus,
 } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
 
@@ -18,7 +18,7 @@ type Outcome = { tone: 'success' | 'warning' | 'error'; text: string };
 
 const ref = (refund: Refund) => refund.id.slice(-6);
 
-/** Cancellation refunds wait here until a second person approves or rejects them (D-10b). */
+/** Refunds wait here until a second person approves or rejects them (D-10b, D-10d). */
 export default function Refunds() {
   const runWithStepUp = useStepUp();
   const [status, setStatus] = useState<RefundStatus>('REQUESTED');
@@ -80,7 +80,7 @@ export default function Refunds() {
       return;
     }
     const attempt = earlier ?? { key: newIdempotencyKey(), decision, reason: text };
-    const what = `${formatMoney(refund.amount)} refund (${ref(refund)})`;
+    const what = `${refundName(refund)} (${ref(refund)})`;
     let sent = false;
     setBusy(true);
     setError(null);
@@ -125,7 +125,7 @@ export default function Refunds() {
 
   return (
     <>
-      <PageHeader title="Refunds" description="Cancellation refunds are paid only after you approve them. Oldest first." />
+      <PageHeader title="Refunds" description="Cancellation refunds and money set aside for Finance are returned only after you approve them. Oldest first." />
 
       <div ref={outcomeBox} tabIndex={-1} className="outcome">
         {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
@@ -152,10 +152,21 @@ export default function Refunds() {
           <form onSubmit={submit} className="stack" noValidate>
             <h2 id="decide-title">{open.decision === 'approve' ? 'Approve' : 'Reject'} this refund?</h2>
             <p>
-              <strong>{formatMoney(open.refund.amount)}</strong> of {formatMoney(open.refund.captured_amount)} paid{open.refund.refund_percent === null ? '' : `, ${open.refund.refund_percent}% rate`} ({ref(open.refund)}).{' '}
-              {open.decision === 'approve'
-                ? 'Approving sends it to the payment provider. It is refunded only when the provider confirms.'
-                : 'Rejecting is final. No money is returned for this cancellation.'}
+              {isSetAside(open.refund) ? (
+                <>
+                  Received <strong>{formatMoney(open.refund.captured_amount)}</strong>, expected {formatMoney(open.refund.expected_amount)} ({ref(open.refund)}).{' '}
+                  {open.decision === 'approve'
+                    ? `Approving returns all ${formatMoney(open.refund.captured_amount)} that was received. It is refunded only when the payment provider confirms.`
+                    : 'This money cannot be dismissed. Rejecting records your reason; the refund is kept in the queue and no money moves.'}
+                </>
+              ) : (
+                <>
+                  <strong>{formatMoney(open.refund.amount)}</strong> of {formatMoney(open.refund.captured_amount)} paid{open.refund.refund_percent === null ? '' : `, ${open.refund.refund_percent}% rate`} ({ref(open.refund)}).{' '}
+                  {open.decision === 'approve'
+                    ? 'Approving sends it to the payment provider. It is refunded only when the provider confirms.'
+                    : 'Rejecting is final. No money is returned for this cancellation.'}
+                </>
+              )}
             </p>
             {unknown ? (
               <Notice tone="warning">
@@ -164,7 +175,7 @@ export default function Refunds() {
             ) : null}
             {error && !reasonError ? <Notice tone="error">{failure(error)}</Notice> : null}
             <TextField
-              label="Reason" hint="Kept in the audit log. The patient does not see it." maxLength={500} required
+              label="Reason" hint={isSetAside(open.refund) && open.decision === 'reject' ? 'Saved as a note on this refund and in the audit log. The patient does not see it.' : 'Kept in the audit log. The patient does not see it.'} maxLength={500} required
               value={reason} readOnly={Boolean(unknown) || busy} error={reasonError} onChange={(e) => setReason(e.target.value)}
             />
             <div className="dialog__actions">
@@ -188,6 +199,9 @@ function failure(error: unknown): string {
 }
 
 function decided(refund: Refund, what: string): Outcome {
+  if (refund.status === 'REQUESTED' && isSetAside(refund)) {
+    return { tone: 'warning', text: `The ${what} was kept in the queue. Your reason is saved and no money moved.` };
+  }
   switch (refund.status) {
     case 'REJECTED':
       return { tone: 'success', text: `Rejected the ${what}. No money is returned.` };
@@ -202,24 +216,41 @@ function decided(refund: Refund, what: string): Outcome {
 
 function RefundCard({ refund, pending, onDecide }: { refund: Refund; pending?: Pending; onDecide: (refund: Refund, decision: Decision) => void }) {
   const money = formatMoney(refund.amount);
+  const setAside = isSetAside(refund);
+  const zero = hasNoUsableAmount(refund);
+  // A rejection of set-aside money leaves it waiting, with the note and the date (D-10d).
+  const kept = setAside && refund.status === 'REQUESTED' && Boolean(refund.decision_note);
   const c = refund.cancellation;
   const decidedAt = refund.approved_at ?? refund.rejected_at;
   return (
-    <Card title={`${money} refund (${ref(refund)})`}>
+    <Card title={zero ? `Refund with no usable amount (${ref(refund)})` : `${money} refund (${ref(refund)})`}>
       <div className="badges">
         <Badge tone={STATUS[refund.status].tone}>{STATUS[refund.status].label}</Badge>
         {refund.needs_review_at ? <Badge tone="error">Needs manual review</Badge> : null}
       </div>
       {refund.status === 'FAILED' ? (
         <Notice tone="error">The payment provider refused this refund. No money has been returned. It cannot be sent again from here; follow it up with the provider.</Notice>
+      ) : kept ? (
+        <Notice tone="warning">
+          A rejection was recorded{refund.needs_review_at ? ` on ${formatDateTime(refund.needs_review_at)} (Manila)` : ''}. This money is kept in the queue and has not been returned. Note: {refund.decision_note}
+        </Notice>
       ) : refund.needs_review_at ? (
         <Notice tone="warning">Automatic processing stopped on {formatDateTime(refund.needs_review_at)}. Check with the payment provider whether the money was returned.</Notice>
       ) : null}
       <dl className="details">
-        <dt>Refund amount</dt><dd><strong>{money}</strong></dd>
-        <dt>Amount paid</dt><dd>{formatMoney(refund.captured_amount)}</dd>
+        {setAside ? (
+          <>
+            <dt>Amount received</dt><dd><strong>{zero ? 'No usable amount reported' : formatMoney(refund.captured_amount)}</strong></dd>
+            <dt>Amount expected</dt><dd>{formatMoney(refund.expected_amount)}</dd>
+          </>
+        ) : (
+          <>
+            <dt>Refund amount</dt><dd><strong>{money}</strong></dd>
+            <dt>Amount paid</dt><dd>{formatMoney(refund.captured_amount)}</dd>
+          </>
+        )}
         {refund.refund_percent !== null ? <><dt>Doctor cancellation refund rate</dt><dd>{refund.refund_percent}%</dd></> : null}
-        <dt>Why a refund</dt><dd>{REFUND_REASONS[refund.reason_code]}</dd>
+        <dt>Why a refund</dt><dd>{refundWhy(refund)}</dd>
         <dt>Requested</dt><dd>{formatDateTime(refund.requested_at)} (Manila)</dd>
         {c ? (
           <>
@@ -236,7 +267,7 @@ function RefundCard({ refund, pending, onDecide }: { refund: Refund; pending?: P
         <dt>Payment ID</dt><dd className="mono">{refund.payment_id}</dd>
         {refund.requested_by ? <><dt>Requested by (account ID)</dt><dd className="mono">{refund.requested_by}</dd></> : null}
         {decidedAt ? <><dt>{refund.rejected_at ? 'Rejected' : 'Approved'}</dt><dd>{formatDateTime(decidedAt)} (Manila)</dd></> : null}
-        {refund.decision_note ? <><dt>Decision reason</dt><dd>{refund.decision_note}</dd></> : null}
+        {refund.decision_note && !kept ? <><dt>Decision reason</dt><dd>{refund.decision_note}</dd></> : null}
       </dl>
       {refund.status !== 'REQUESTED' ? null : pending ? (
         <>
@@ -251,11 +282,7 @@ function RefundCard({ refund, pending, onDecide }: { refund: Refund; pending?: P
           <Button variant="danger" onClick={() => onDecide(refund, 'reject')} aria-label={`Reject ${money} refund (${ref(refund)})`}>Reject</Button>
         </div>
       ) : (
-        <p className="muted">
-          {DECIDABLE_REASONS.includes(refund.reason_code)
-            ? 'Someone else must decide this refund: you are connected to the cancellation, the appointment or the money.'
-            : 'This refund is handled manually and cannot be decided here.'}
-        </p>
+        <p className="muted">{whyNotDecidable(refund)}</p>
       )}
     </Card>
   );
