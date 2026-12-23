@@ -48,6 +48,7 @@ const refundRow = (n: number, extra: object = {}) => ({
   id: `01a1ee01-0000-7000-8000-0000000fd00${n}`, payment_id: `01a1ee01-0000-7000-8000-00000000a00${n}`, appointment_id: `01a1ee01-0000-7000-8000-00000000b00${n}`,
   amount: { amount: 50_000, currency: 'PHP' }, captured_amount: { amount: 50_000, currency: 'PHP' }, expected_amount: { amount: 50_000, currency: 'PHP' }, system_note: null as string | null, refund_percent: null, reason_code: 'PATIENT_CANCELLATION', status: 'REQUESTED', requested_by: '01a1ee01-0000-7000-8000-00000000c001', requested_at: '2026-12-01T02:00:00Z',
   approved_by: null, approved_at: null, rejected_by: null, rejected_at: null, decision_note: null, needs_review_at: null, can_decide: true,
+  returned_manually_at: null, available_actions: [] as string[], actions: [] as object[],
   cancellation: { cancelled_by: 'PATIENT', reason: 'SCHEDULE_CONFLICT', cancelled_at: '2026-12-01T02:00:00Z', starts_at: '2026-12-05T01:00:00Z', timezone: 'Asia/Manila', refund_eligibility: 'FULL' },
   ...extra,
 });

@@ -29,7 +29,7 @@ export default function AccreditationReview() {
     try {
       const { data, error: body, response } = await api.GET('/admin/hmo-reviews/accreditations/{id}/documents/{documentId}/file', { params: { path: { id, documentId } }, parseAs: 'blob' });
       if (!response.ok) throw new ApiError(response.status, body as never);
-      saveDocument(data as unknown as Blob, documentId);
+      saveDocument(data as unknown as Blob, `accreditation-${documentId}`);
     } catch (e) {
       setDownloadError(e);
     } finally {

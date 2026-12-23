@@ -4,6 +4,26 @@ import { ApiError } from './api';
 export type Refund = components['schemas']['RefundResource'];
 export type RefundStatus = Refund['status'];
 type Cancellation = NonNullable<Refund['cancellation']>;
+type ActionKind = Refund['available_actions'][number];
+
+/** One two-person request on a refund (D-10e, D-10f). The contract types `actions` as `unknown[]`, so the fields are written here from the backend's RefundResource; replace when the contract types them. */
+export interface RefundAction {
+  id: string;
+  action: ActionKind;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  reason: string;
+  method: keyof typeof METHODS | null;
+  reference: string | null;
+  returned_on: string | null;
+  proof_scan_status: string | null;
+  requested_by: string;
+  requested_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  can_approve: boolean;
+}
+
 type Tone = 'neutral' | 'success' | 'warning' | 'error' | 'info';
 
 export const STATUS: Record<RefundStatus, { label: string; tone: Tone }> = {
@@ -13,7 +33,50 @@ export const STATUS: Record<RefundStatus, { label: string; tone: Tone }> = {
   SUCCEEDED: { label: 'Refunded', tone: 'success' },
   FAILED: { label: 'Refund failed', tone: 'error' },
   REJECTED: { label: 'Rejected', tone: 'neutral' },
+  CLOSED: { label: 'Closed, no money', tone: 'neutral' },
 };
+
+export const ACTIONS: Record<ActionKind, { name: string; ask: string; effect: string }> = {
+  CLOSE: {
+    name: 'Close without money', ask: 'Ask to close this entry',
+    effect: 'Closes the entry with no money returned, because no usable amount was reported. Check with the payment provider first.',
+  },
+  RESEND: {
+    name: 'Send again', ask: 'Ask to send again',
+    effect: 'Sends the refused refund to the payment provider again. It is refunded only when the provider confirms.',
+  },
+  MANUAL_RETURN: {
+    name: 'Manual return', ask: 'Record a manual return',
+    effect: 'Records that the full amount was already sent back another way. Attach proof of the transfer.',
+  },
+};
+
+export const METHODS = { BANK_TRANSFER: 'Bank transfer', E_WALLET: 'E-wallet', CASH: 'Cash', CHECK: 'Check', OTHER: 'Other' } as const;
+
+export const ACTION_STATUS: Record<RefundAction['status'], { label: string; tone: Tone }> = {
+  PENDING: { label: 'Waiting for a second person', tone: 'warning' },
+  APPROVED: { label: 'Approved', tone: 'success' },
+  REJECTED: { label: 'Rejected', tone: 'neutral' },
+};
+
+/** The 409 `reason_code`s of the two-person actions, in plain words. */
+export const ACTION_REFUSALS: Record<string, string> = {
+  not_applicable: 'This can no longer be done for this refund.',
+  action_pending: 'A request for this refund is already waiting for a second person.',
+  amount_received: 'Money was received for this payment, so it cannot be closed. It must be returned.',
+  provider_has_refund: 'The payment provider has this refund after all. Nothing else may be sent.',
+  proof_not_available: 'The proof has not passed the malware scan.',
+  already_decided: 'This request was already decided.',
+  payment_not_refundable: 'The payment can no longer be handled here.',
+};
+
+/** What a proof's scan state means for Finance; a clean one needs no words. */
+export function scanProblem(status: string | null): string | null {
+  if (status === 'CLEAN' || status === null) return null;
+  if (status === 'PENDING_SCAN') return 'The proof is still being scanned for malware. It cannot be downloaded or approved yet. Refresh in a moment.';
+  if (status === 'QUARANTINED') return 'The proof was blocked: malware was found. It cannot be downloaded or approved. Reject this request and record the return again with a clean file.';
+  return 'The proof could not be scanned. It cannot be downloaded or approved. Refresh later, or reject this request and record the return again.';
+}
 
 export const REFUND_REASONS: Record<Refund['reason_code'], string> = {
   PATIENT_CANCELLATION: 'Patient cancellation',
@@ -40,7 +103,7 @@ export const refundName = (refund: Refund) => (hasNoUsableAmount(refund) ? 'refu
 /** Why the server offers no decision (`can_decide` false on a waiting refund). The server decides; this only words it. */
 export function whyNotDecidable(refund: Refund): string {
   if (hasNoUsableAmount(refund)) {
-    return 'The payment provider reported no usable amount, so there is no sum to return. Nobody can approve or reject this entry; it stays in the list. Check the payment with the payment provider.';
+    return 'The payment provider reported no usable amount, so there is no sum to return. It cannot be approved or rejected. Check the payment with the payment provider; two Finance people can then close it.';
   }
   return isSetAside(refund) || refund.reason_code === 'PATIENT_CANCELLATION' || refund.reason_code === 'DOCTOR_CANCELLATION'
     ? 'Someone else must decide this refund: you are connected to the cancellation, the appointment or the money.'

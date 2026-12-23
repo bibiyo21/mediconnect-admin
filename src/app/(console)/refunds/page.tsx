@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { RefundRequests, useRefundActions, type RefundActionsApi } from '@/components/refund-actions';
 import { useStepUp } from '@/components/StepUp';
 import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, newIdempotencyKey, prepareWrites, StepUpCancelled, unwrap, userMessage } from '@/lib/api';
@@ -45,6 +46,12 @@ export default function Refunds() {
     if (open && !dialog.current?.open) dialog.current?.showModal();
     if (!open && dialog.current?.open) dialog.current.close();
   }, [open]);
+
+  const actions = useRefundActions({
+    clear: () => setOutcome(null),
+    finish: (result) => { setOutcome(result); reload(); },
+    reload: () => reload(),
+  });
 
   // The card that was acted on may be gone, so focus follows the result.
   useEffect(() => {
@@ -130,6 +137,7 @@ export default function Refunds() {
       <div ref={outcomeBox} tabIndex={-1} className="outcome">
         {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
         {gone.length > 0 ? <Notice tone="warning">A decision with no answer ({gone.map((id) => id.slice(-6)).join(', ')}) is not on this page. It may be on another page or already decided; check the other statuses.</Notice> : null}
+        {actions.unanswered}
       </div>
 
       <div className="filters">
@@ -143,7 +151,7 @@ export default function Refunds() {
       {loadError ? <StateMessage state="error" message={userMessage(loadError)} onRetry={reload} /> : null}
       {!loadError && data && rows.length === 0 ? <StateMessage state="empty" message={`No refunds with the status "${STATUS[status].label}".`} /> : null}
       {!loadError ? rows.map((r) => (
-        <RefundCard key={r.id} refund={r} pending={pending[r.id]} onDecide={start} />
+        <RefundCard key={r.id} refund={r} pending={pending[r.id]} onDecide={start} actions={actions} />
       )) : null}
       {!loadError && data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
 
@@ -187,6 +195,7 @@ export default function Refunds() {
           </form>
         ) : null}
       </dialog>
+      {actions.dialog}
     </>
   );
 }
@@ -214,7 +223,7 @@ function decided(refund: Refund, what: string): Outcome {
   }
 }
 
-function RefundCard({ refund, pending, onDecide }: { refund: Refund; pending?: Pending; onDecide: (refund: Refund, decision: Decision) => void }) {
+function RefundCard({ refund, pending, onDecide, actions }: { refund: Refund; pending?: Pending; onDecide: (refund: Refund, decision: Decision) => void; actions: RefundActionsApi }) {
   const money = formatMoney(refund.amount);
   const setAside = isSetAside(refund);
   const zero = hasNoUsableAmount(refund);
@@ -229,11 +238,16 @@ function RefundCard({ refund, pending, onDecide }: { refund: Refund; pending?: P
         {refund.needs_review_at ? <Badge tone="error">Needs manual review</Badge> : null}
       </div>
       {refund.status === 'FAILED' ? (
-        <Notice tone="error">The payment provider refused this refund. No money has been returned. It cannot be sent again from here; follow it up with the provider.</Notice>
+        <Notice tone="error">
+          The payment provider refused this refund. No money has been returned.{' '}
+          {refund.available_actions.length > 0 ? 'Two Finance people can send it again, or record a return made another way.' : 'Follow it up with the provider.'}
+        </Notice>
       ) : kept ? (
         <Notice tone="warning">
           A rejection was recorded{refund.needs_review_at ? ` on ${formatDateTime(refund.needs_review_at)} (Manila)` : ''}. This money is kept in the queue and has not been returned. Note: {refund.decision_note}
         </Notice>
+      ) : refund.needs_review_at && refund.returned_manually_at ? (
+        <Notice tone="warning">Flagged for review on {formatDateTime(refund.needs_review_at)} (Manila), after it was recorded as returned by hand. Check with the payment provider that it did not also return this money.</Notice>
       ) : refund.needs_review_at ? (
         <Notice tone="warning">Automatic processing stopped on {formatDateTime(refund.needs_review_at)}. Check with the payment provider whether the money was returned.</Notice>
       ) : null}
@@ -266,9 +280,11 @@ function RefundCard({ refund, pending, onDecide }: { refund: Refund; pending?: P
         <dt>Appointment ID</dt><dd className="mono">{refund.appointment_id}</dd>
         <dt>Payment ID</dt><dd className="mono">{refund.payment_id}</dd>
         {refund.requested_by ? <><dt>Requested by (account ID)</dt><dd className="mono">{refund.requested_by}</dd></> : null}
+        {refund.returned_manually_at ? <><dt>Returned another way, recorded</dt><dd>{formatDateTime(refund.returned_manually_at)} (Manila)</dd></> : null}
         {decidedAt ? <><dt>{refund.rejected_at ? 'Rejected' : 'Approved'}</dt><dd>{formatDateTime(decidedAt)} (Manila)</dd></> : null}
         {refund.decision_note && !kept ? <><dt>Decision reason</dt><dd>{refund.decision_note}</dd></> : null}
       </dl>
+      <RefundRequests refund={refund} actions={actions} />
       {refund.status !== 'REQUESTED' ? null : pending ? (
         <>
           <Notice tone="warning">No answer to your decision yet. It may or may not have gone through.</Notice>
