@@ -133,7 +133,8 @@ const addClinic = async (page: Page) => {
 
 test('another window changing who is signed in covers the form while the check fails (review-6w7 m-6)', async ({ page }) => {
   await addClinic(page);
-  await page.route(ME, refuse(500));
+  const down = refuse(500);
+  await page.route(ME, down);
   await otherWindowChanged(page);
   await expect(page.getByText(COVER_FAILED)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create clinic' })).toHaveCount(0);
@@ -141,9 +142,10 @@ test('another window changing who is signed in covers the form while the check f
   await expectNoHorizontalScroll(page);
 
   // The same person again: what was typed is still there.
-  await page.unroute(ME);
+  await page.unroute(ME, down);
   await page.getByRole('button', { name: 'Try again' }).focus();
   await page.keyboard.press('Enter');
+  await expect(page.getByText(COVER_FAILED)).toHaveCount(0);
   await expect(page.getByLabel('Organization name')).toHaveValue('Synthetic Group');
 });
 
@@ -183,10 +185,11 @@ test('the cover lies over an open dialog and stays usable', async ({ page }) => 
   await page.goto('/refunds');
   await page.getByRole('button', { name: /Approve/ }).first().click({ timeout: 60_000 });
   await expect(page.getByRole('dialog')).toBeVisible();
-  await page.route(ME, refuse(500));
+  const down = refuse(500);
+  await page.route(ME, down);
   await otherWindowChanged(page);
   await expect(page.getByText(COVER_FAILED)).toBeVisible();
-  await page.unroute(ME);
+  await page.unroute(ME, down);
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByText(COVER_FAILED)).toHaveCount(0);
 });
@@ -215,13 +218,15 @@ test('the two-step set-up page is built again when another window changes who is
   await mockApi(page, { session: 'mfaSetup' });
   await page.goto('/mfa/setup');
   await page.getByLabel('6-digit code').fill('654321', { timeout: 60_000 });
-  await page.route(ME, refuse(500));
+  const down = refuse(500);
+  await page.route(ME, down);
   await otherWindowChanged(page);
   await expect(page.getByText(COVER_FAILED)).toBeVisible();
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
-  await page.unroute(ME);
+  await page.unroute(ME, down);
   await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText(COVER_FAILED)).toHaveCount(0);
   await expect(page.getByLabel('6-digit code')).toHaveValue('');
 });
 
