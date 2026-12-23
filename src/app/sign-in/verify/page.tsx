@@ -10,7 +10,7 @@ import { useSession } from '@/lib/session';
 /** Second step of sign-in: an authenticator code, or one of the recovery codes. */
 export default function VerifySignIn() {
   const router = useRouter();
-  const { mfaChallengeId, setMfaChallengeId, refresh } = useSession();
+  const { mfaChallengeId, setMfaChallengeId, refresh, announce } = useSession();
   const [useRecovery, setUseRecovery] = useState(false);
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +37,7 @@ export default function VerifySignIn() {
       await prepareWrites();
       unwrap(await api.POST('/auth/mfa/verify', { body: { mfa_challenge_id: mfaChallengeId as string, ...(useRecovery ? { recovery_code: value.trim() } : { code: value.trim() }) } }));
       setMfaChallengeId(null);
+      announce();
       await refresh();
       router.replace('/');
     } catch (e) {

@@ -11,7 +11,7 @@ type LoginData = { mfa_required: true; mfa_challenge_id: string } | { mfa: { set
 
 export default function SignIn() {
   const router = useRouter();
-  const { status, checking, refresh, setMfaChallengeId } = useSession();
+  const { status, checking, refresh, setMfaChallengeId, announce } = useSession();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<unknown>(null);
@@ -34,6 +34,7 @@ export default function SignIn() {
         router.push('/sign-in/verify');
         return;
       }
+      announce();
       await refresh(); // routes to MFA setup or the console via the effect above
     } catch (e) {
       setError(e);

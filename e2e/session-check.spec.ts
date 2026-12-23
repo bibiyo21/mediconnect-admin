@@ -7,6 +7,7 @@ const account = (extra: object) => answer(200, { success: true, data: { ...admin
 
 const ME = '**/api/v1/auth/me';
 const UNSURE = 'We could not check your sign-in. You may still be signed in.';
+const COVER_FAILED = 'We could not check who is signed in. Nothing is shown or saved until we can.';
 const overview = (page: Page) => page.getByRole('heading', { level: 1, name: 'Overview' });
 const comeBack = (page: Page) => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
 
@@ -134,10 +135,60 @@ test('another window changing who is signed in covers the form while the check f
   await addClinic(page);
   await page.route(ME, refuse(500));
   await otherWindowChanged(page);
-  await expect(page.getByText(UNSURE)).toBeVisible();
+  await expect(page.getByText(COVER_FAILED)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create clinic' })).toHaveCount(0);
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
+
+  // The same person again: what was typed is still there.
+  await page.unroute(ME);
+  await page.getByRole('button', { name: 'Try again' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Organization name')).toHaveValue('Synthetic Group');
+});
+
+const posts = (page: Page) => {
+  const sent: (string | null)[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/admin/clinics')) sent.push(r.headers()['x-account-id'] ?? null);
+  });
+  return sent;
+};
+
+test('a save names the signed-in account, and 409 ACCOUNT_CHANGED drops the form (review-6w8 M-1)', async ({ page }) => {
+  await addClinic(page);
+  const sent = posts(page);
+  await page.route('**/api/v1/admin/clinics', (r) => (r.request().method() === 'POST' ? refuse(409, 'ACCOUNT_CHANGED')(r) : r.fallback()));
+  await page.route(ME, account({ id: '01a1ec01-0000-7000-8000-00000000a002', email: 'other@example.test' }));
+  await page.getByRole('button', { name: 'Create clinic' }).click();
+  await expect(page.locator('.console__account')).toContainText(/other@example\.test/);
+  await expect(page.getByLabel('Organization name')).toHaveCount(0);
+  expect(sent).toEqual([admin.id]);
+});
+
+test('a save sends nothing when the focus check failed (review-6w8 M-1)', async ({ page }) => {
+  await addClinic(page);
+  const sent = posts(page);
+  await page.route(ME, refuse(500));
+  const failed = page.waitForResponse(ME);
+  await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+  await failed;
+  await page.getByRole('button', { name: 'Create clinic' }).click();
+  await expect(page.getByText(/nothing was sent/)).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test('the cover lies over an open dialog and stays usable', async ({ page }) => {
+  await mockApi(page, { roles: ['FINANCE_OFFICER'] });
+  await page.goto('/refunds');
+  await page.getByRole('button', { name: /Approve/ }).first().click({ timeout: 60_000 });
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.route(ME, refuse(500));
+  await otherWindowChanged(page);
+  await expect(page.getByText(COVER_FAILED)).toBeVisible();
+  await page.unroute(ME);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText(COVER_FAILED)).toHaveCount(0);
 });
 
 test('a late answer does not move the next person (review-6w7 m-6)', async ({ page }) => {

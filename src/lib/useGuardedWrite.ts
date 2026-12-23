@@ -25,7 +25,8 @@ export type WriteResult<T> =
  */
 export function attemptAfterFailure(attempt: Attempt, isRetry: boolean, sent: boolean, error: unknown): Attempt | null {
   if (sent && outcomeUnknown(error)) return attempt;
-  if (isRetry && error instanceof ApiError && [401, 419, 429].includes(error.status)) return attempt;
+  // 0: stopped here because the session could not be confirmed, so it never left.
+  if (isRetry && error instanceof ApiError && [0, 401, 419, 429].includes(error.status)) return attempt;
   return null;
 }
 

@@ -33,6 +33,25 @@ export const stillSignIn = (number: number) => {
   if (number !== signIn) throw new SignInChanged();
 };
 
+/** What lib/session.tsx knows about who is signed in here. */
+export interface SessionCheck {
+  /** The last confirmed account, sent as X-Account-Id: a safety check, never a sign-in. Null: leave it out. */
+  account: () => string | null;
+  /** Nothing when the request may go now; a write waits for a running session check, any request for the cover. */
+  confirm: (write: boolean) => Promise<void> | undefined;
+  /** The server says another account is signed in (409 ACCOUNT_CHANGED). */
+  changed: () => void;
+}
+
+let session: SessionCheck | null = null;
+export const setSessionCheck = (check: SessionCheck | null) => {
+  session = check;
+};
+
+/** The check failed, so nothing was sent. Not an unknown outcome: the request never left. */
+export const notConfirmed = () =>
+  new ApiError(0, { message: 'We could not confirm who is signed in, so nothing was sent. Check your connection and try again.', code: 'SESSION_UNCONFIRMED' });
+
 async function fetchForSignIn(input: RequestInfo | URL): Promise<Response> {
   // openapi-fetch hands over one built Request.
   const request = input as Request;
@@ -44,17 +63,39 @@ async function fetchForSignIn(input: RequestInfo | URL): Promise<Response> {
   request.signal.addEventListener('abort', stop);
   open.add(controller);
   try {
+    const path = new URL(request.url).pathname;
+    // Not on the check itself: it must be able to learn who is signed in.
+    if (session && !path.endsWith('/auth/me')) {
+      // Signing out is never held back: the header already stops it from ending somebody else's session.
+      const wait = session.confirm(request.method !== 'GET' && !path.endsWith('/auth/logout'));
+      if (wait) await wait;
+      stillSignIn(number);
+      const account = session.account();
+      if (account) request.headers.set('X-Account-Id', account);
+    }
     const response = await fetch(request, { signal: controller.signal });
     // Read the body now, so an account change while it arrives is seen too.
     const body = await response.arrayBuffer();
     stillSignIn(number);
+    if (response.status === 409 && errorCode(body) === 'ACCOUNT_CHANGED') {
+      session?.changed();
+      throw new SignInChanged();
+    }
     return new Response(body.byteLength ? body : null, response);
   } catch (error) {
-    stillSignIn(number);
+    if (!(error instanceof SignInChanged)) stillSignIn(number);
     throw error;
   } finally {
     open.delete(controller);
     request.signal.removeEventListener('abort', stop);
+  }
+}
+
+function errorCode(body: ArrayBuffer): unknown {
+  try {
+    return (JSON.parse(new TextDecoder().decode(body)) as { code?: unknown } | null)?.code;
+  } catch {
+    return undefined;
   }
 }
 
@@ -103,7 +144,7 @@ export class StepUpCancelled extends Error {
 
 /** A message that is safe to show: never server internals. */
 export function userMessage(error: unknown): string {
-  if (error instanceof StepUpCancelled) return error.message;
+  if (error instanceof StepUpCancelled || error instanceof SignInChanged) return error.message;
   if (error instanceof ApiError) {
     if (error.status >= 500 || error.code === 'SERVER_ERROR') return 'Something went wrong on our side. Please try again.';
     if (error.code === 'RATE_LIMITED') return 'Too many attempts. Please wait a few minutes and try again.';
