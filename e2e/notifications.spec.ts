@@ -14,6 +14,10 @@ async function inbox(page: Page, options: { empty?: boolean; fail?: boolean } = 
   await page.route(/\/api\/v1\/notifications(\/[^?]*)?(\?.*)?$/, (route) => {
     const url = new URL(route.request().url());
     const ok = (data: unknown, meta: object = {}) => route.fulfill({ json: { success: true, data, meta, message: null } });
+    if (url.pathname.endsWith('/read-all')) {
+      state.read.push(route.request().postDataJSON().up_to_id);
+      return ok({ unread_count: 0 });
+    }
     if (url.pathname.endsWith('/read')) {
       state.read.push(url.pathname.split('/').at(-2)!);
       return ok(note(1, { read_at: '2026-12-21T00:00:00Z' }), { unread_count: 0 });
@@ -37,7 +41,7 @@ test('list, mark one read by keyboard, and show more', async ({ page }) => {
   await page.goto('/notifications');
   await expect(page.getByText('1 unread.')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Notifications (1 unread)' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /mark all/i })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Mark all as read' })).toBeVisible();
   await checkPage(page);
 
   await page.getByRole('button', { name: /^Mark as read/ }).focus();
@@ -108,4 +112,14 @@ test('a refused mark is said and the session is checked; a failed refresh retrie
   const again = page.waitForRequest(/\/notifications(\?.*)?$/);
   await page.getByRole('button', { name: 'Try again' }).click();
   expect((await again).url()).not.toContain('cursor');
+});
+
+test('mark all read up to the newest notice on screen', async ({ page }) => {
+  const state = await inbox(page);
+  await page.goto('/notifications');
+  await page.getByRole('button', { name: 'Mark all as read' }).click();
+  await expect(page.getByText('No unread notifications.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Mark/ })).toHaveCount(0);
+  expect(state.read).toEqual([note(1).id]);
+  await checkPage(page);
 });

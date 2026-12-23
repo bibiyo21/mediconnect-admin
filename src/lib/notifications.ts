@@ -29,3 +29,9 @@ export async function markRead(id: string): Promise<{ item: Notification; unread
   const result = await api.POST('/notifications/{notificationId}/read', { params: { path: { notificationId: id } } });
   return { item: unwrap(result) as Notification, unread: metaOf(result.data)?.unread_count ?? null };
 }
+
+/** Marks `upToId` and every older notification read; answers with how many newer ones are still unread. */
+export async function markAllRead(upToId: string): Promise<number> {
+  await prepareWrites();
+  return (unwrap(await api.POST('/notifications/read-all', { body: { up_to_id: upToId } })) as { unread_count: number }).unread_count;
+}

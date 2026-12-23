@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fetchNotifications, markRead } from '@/lib/notifications';
+import { fetchNotifications, markAllRead, markRead } from '@/lib/notifications';
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
 vi.mock('@/lib/api', async (original) => ({ ...(await original<typeof import('@/lib/api')>()), api, prepareWrites: async () => {} }));
@@ -24,5 +24,11 @@ describe('notifications', () => {
     expect(done.item.read_at).toBe('2026-12-22T00:00:00Z');
     expect(done.unread).toBe(4);
     expect(api.POST).toHaveBeenCalledWith('/notifications/{notificationId}/read', { params: { path: { notificationId: 'n1' } } });
+  });
+
+  it('marks all up to the newest seen', async () => {
+    api.POST.mockResolvedValueOnce(reply({ unread_count: 2 }));
+    expect(await markAllRead('n9')).toBe(2);
+    expect(api.POST).toHaveBeenLastCalledWith('/notifications/read-all', { body: { up_to_id: 'n9' } });
   });
 });

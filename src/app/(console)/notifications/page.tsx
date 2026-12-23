@@ -4,20 +4,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card, Notice, PageHeader, StateMessage } from '@/components/ui';
 import { useUnread } from '@/components/unread';
 import { ApiError, formatDateTime, userMessage } from '@/lib/api';
-import { fetchNotifications, markRead, type Notification } from '@/lib/notifications';
+import { fetchNotifications, markAllRead, markRead, type Notification } from '@/lib/notifications';
 import { useSession } from '@/lib/session';
 
 type State = { items: Notification[]; next: string | null; loading: boolean; error: string | null; loaded: boolean };
 
 type Request = { cursor?: string; /** Page 1 again, keeping the older pages already open. */ top?: boolean };
 
-/** GET /notifications: your own only, newest first. There is no "mark all as read" here yet. */
+/** GET /notifications: your own only, newest first. */
 export default function NotificationsPage() {
   const { refresh } = useSession();
   const { count, set: setCount } = useUnread();
   const [state, setState] = useState<State>({ items: [], next: null, loading: true, error: null, loaded: false });
   const [marking, setMarking] = useState<ReadonlySet<string>>(new Set());
   const [markError, setMarkError] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
   const turn = useRef(0);
   const pages = useRef(0);
   const loading = useRef(false);
@@ -113,10 +114,36 @@ export default function NotificationsPage() {
     }
   };
 
+  // Up to the newest notice on screen: one that arrived since stays unread.
+  const readAll = async () => {
+    const newest = shown.current[0]?.id;
+    if (!newest) return;
+    setMarkingAll(true);
+    setMarkError(null);
+    try {
+      const unread = await markAllRead(newest);
+      const at = new Date().toISOString();
+      change((items) => items.map((n) => ({ ...n, read_at: n.read_at ?? at })));
+      lowest.current = unread;
+      setCount(unread);
+      // Something newer is unread: fetch it, so it can be seen.
+      if (loading.current) void load(last.current);
+      else if (unread > 0) void load({ top: pages.current > 1 });
+      list.current?.querySelector<HTMLElement>('[data-id]')?.focus();
+    } catch (error) {
+      failedMark(error);
+      // 422: that notice is gone, so the list on screen is out of date.
+      if (error instanceof ApiError && error.status === 422) void load();
+    } finally {
+      setMarkingAll(false);
+    }
+  };
+
   return (
     <>
       <PageHeader title="Notifications" />
       {count !== null && state.loaded ? <p role="status" className="muted">{count === 0 ? 'No unread notifications.' : `${count} unread.`}</p> : null}
+      {count && state.items.length ? <span><Button variant="secondary" loading={markingAll} onClick={() => void readAll()}>Mark all as read</Button></span> : null}
       {state.loading && !state.loaded ? <StateMessage state="loading" message="Loading notifications" /> : null}
       {state.error ? <StateMessage state="error" message={state.error} onRetry={() => void load(last.current)} /> : null}
       {markError ? <Notice tone="error">{markError}</Notice> : null}
