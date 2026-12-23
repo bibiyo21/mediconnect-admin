@@ -64,15 +64,19 @@ export const REVIEW_REASONS: Record<ReviewReason, { label: string; text: string 
 };
 
 /**
- * The wording for a flagged refund. "Returned more than once" with nothing outside the books yet means the second
- * return may still be on its way: Finance must not be told to settle it.
+ * The wording for a flagged refund. "Returned more than once" says to settle only when the server says nothing is on
+ * its way (a missing count also waits); a handled entry the provider names no amount for is not "reported money again".
  */
-export function reviewOf({ review_reason, outside_books }: Pick<Refund, 'review_reason' | 'outside_books'>) {
+export function reviewOf({ review_reason, provider_reported, returns_on_their_way }: Pick<Refund, 'review_reason' | 'provider_reported' | 'returns_on_their_way'>) {
   if (!review_reason) return null;
   const why = REVIEW_REASONS[review_reason];
-  return review_reason === 'RETURNED_TWICE' && !outside_books
-    ? { ...why, text: 'A second return may be on its way. Do not settle anything yet. MediConnect keeps asking the provider.' }
-    : why;
+  if (review_reason === 'RETURNED_TWICE' && returns_on_their_way !== 0) {
+    return { ...why, text: 'A second return may be on its way. Do not settle anything yet. MediConnect keeps asking the provider.' };
+  }
+  if (review_reason === 'REPORTED_AFTER_HANDLED' && !provider_reported) {
+    return { ...why, text: 'The provider no longer names an amount for an entry already handled outside MediConnect. Check with the provider.' };
+  }
+  return why;
 }
 
 export const METHODS = { BANK_TRANSFER: 'Bank transfer', E_WALLET: 'E-wallet', CASH: 'Cash', CHECK: 'Check', OTHER: 'Other' } as const;
@@ -85,7 +89,6 @@ export const ACTION_STATUS: Record<RefundAction['status'], { label: string; tone
 
 /** The 409 `reason_code`s of the two-person actions, in plain words. */
 export const ACTION_REFUSALS: Record<string, string> = {
-  not_applicable: 'This can no longer be done for this refund.',
   action_pending: 'A request for this refund is already waiting for a second person.',
   amount_received: 'Money was received for this payment, so it cannot be closed. It must be returned.',
   provider_has_refund: 'The payment provider has this refund after all. Nothing else may be sent.',
@@ -95,7 +98,7 @@ export const ACTION_REFUSALS: Record<string, string> = {
   amount_reported: 'The payment provider has named an amount for this entry, so it cannot be closed.',
   requester_not_eligible: 'The person who made this request may no longer ask for it. Reject it, and let someone else ask again.',
   new_return: 'Another return appeared. Reject this request and ask again.',
-  amount_changed: 'The provider now names another amount. Reject this request and ask again.',
+  amount_changed: 'The amount the provider names has changed, or it names none any more. Reject this request and ask again.',
 };
 
 export const PROOF_MAX_BYTES = 10 * 1024 * 1024;

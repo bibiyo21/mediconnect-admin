@@ -349,7 +349,7 @@ const request = (extra: object = {}) => ({
 const REFUSED = setAside({ id: '01a1ee01-0000-7000-8000-0000000fd007', system_note: 'DUPLICATE_PAYMENT', status: 'FAILED', can_decide: false, available_actions: ['RESEND', 'MANUAL_RETURN'] });
 const EMPTY_ENTRY = { ...ZERO, available_actions: ['CLOSE'] };
 const answer = (data: unknown, meta: object = {}) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data, meta, message: null }) });
-const conflict = (reason_code: string) => ({ status: 409, contentType: 'application/json', body: JSON.stringify({ success: false, message: 'x', errors: {}, code: 'INVALID_STATE_TRANSITION', reason_code, request_id: null }) });
+const conflict = (reason_code: string, message = 'x') => ({ status: 409, contentType: 'application/json', body: JSON.stringify({ success: false, message, errors: {}, code: 'INVALID_STATE_TRANSITION', reason_code, request_id: null }) });
 
 async function openActions(page: Page, rows: Record<string, unknown>[]) {
   await mockApi(page, { roles: ['FINANCE_OFFICER'] });
@@ -467,7 +467,7 @@ test('a clean proof downloads under a neutral name; approving records the return
 });
 
 for (const [code, text] of [
-  ['not_applicable', 'This can no longer be done'],
+  ['not_applicable', 'This cannot be done for the refund in its present state.'],
   ['action_pending', 'already waiting for a second person'],
   ['amount_received', 'it cannot be closed'],
   ['provider_has_refund', 'has this refund after all'],
@@ -478,7 +478,7 @@ for (const [code, text] of [
 ]) {
   test(`409 ${code}: a plain message and the entry is read again`, async ({ page }) => {
     const state = await openActions(page, [{ ...REFUSED, actions: [] }]);
-    await page.route(/\/admin\/refunds\/[^/]+\/actions$/, (r) => r.fulfill(conflict(code)));
+    await page.route(/\/admin\/refunds\/[^/]+\/actions$/, (r) => r.fulfill(conflict(code, code === 'not_applicable' ? text : 'x')));
     await page.getByLabel('Show').selectOption('FAILED');
     await page.getByRole('button', { name: /Ask to send again/ }).click();
     const reads = state.reads;
@@ -654,7 +654,7 @@ test('a link to a refund that is no longer listed says so', async ({ page }) => 
 });
 
 // Review 6P-9: the client findings.
-const RETURN_DUE = { ...TWICE, id: '01a1ee01-0000-7000-8000-0000000fd010', outside_books: null, available_actions: [] };
+const RETURN_DUE = { ...TWICE, id: '01a1ee01-0000-7000-8000-0000000fd010', outside_books: null, available_actions: [], returns_on_their_way: 1 };
 
 test('a second return still on its way: the card says to wait and offers nothing', async ({ page }) => {
   await openReview(page, [RETURN_DUE], '/refunds?view=needs_review');
@@ -686,7 +686,7 @@ test('409 amount_changed says to reject and ask again', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason').fill(REASON);
   await dialog.getByRole('button', { name: 'Approve request' }).click();
-  await expect(page.getByText('The provider now names another amount. Reject this request and ask again.')).toBeVisible();
+  await expect(page.getByText('The amount the provider names has changed, or it names none any more. Reject this request and ask again.')).toBeVisible();
 });
 
 test('after a 500 only "we do not know" is said, and the banner does not claim everything is blocked', async ({ page }) => {
@@ -722,4 +722,62 @@ test('the error of "How the money went back" belongs to its field', async ({ pag
   await expect(field).toHaveAttribute('aria-invalid', 'true');
   await expect(field).toHaveAccessibleDescription('Choose how the money went back.');
   expect(await axeViolations(page)).toEqual([]);
+});
+
+// Review 6P-10: the client findings.
+const SETTLE = 'Settle the rest outside MediConnect';
+for (const c of [
+  { name: 'S2w: two sent and a third on its way', row: { outside_books: peso(50_000), returns_on_their_way: 1 } },
+  { name: 'S1w: one handled and a new one on its way', row: { outside_books: null, returns_on_their_way: 1 } },
+]) {
+  test(`${c.name}: no word of settling`, async ({ page }) => {
+    await openReview(page, [{ ...TWICE, available_actions: [], ...c.row }], '/refunds?view=needs_review');
+    const card = page.getByRole('region', { name: '₱500.00 refund (0fd008)' });
+    await expect(card).toContainText('A second return may be on its way. Do not settle anything yet.');
+    await expect(card).not.toContainText('Settle the rest');
+    expect(await axeViolations(page)).toEqual([]);
+    await expectNoHorizontalScroll(page);
+  });
+}
+
+for (const c of [
+  { name: 'S2: two sent, nothing on its way', actions: ['HANDLED_OUTSIDE'] },
+  { name: 'someone connected to the money', actions: [] },
+]) {
+  test(`${c.name}: says to settle and claims no return on its way`, async ({ page }) => {
+    await openReview(page, [{ ...TWICE, available_actions: c.actions }], '/refunds?view=needs_review');
+    const card = page.getByRole('region', { name: '₱500.00 refund (0fd008)' });
+    await expect(card).toContainText(SETTLE);
+    await expect(card).not.toContainText('on its way');
+    await expect(card.getByRole('button')).toHaveCount(c.actions.length);
+    expect(await axeViolations(page)).toEqual([]);
+    await expectNoHorizontalScroll(page);
+  });
+}
+
+for (const c of [
+  { name: 'nothing named any more', reported: null, text: 'The provider no longer names an amount for an entry already handled outside MediConnect. Check with the provider.' },
+  { name: 'money named again', reported: { amount: 12_345, currency: 'USD' }, text: 'The payment provider reported money again for an entry already handled outside MediConnect.' },
+]) {
+  test(`handled entry, ${c.name}`, async ({ page }) => {
+    await openReview(page, [{ ...NAMED, provider_reported: c.reported }], '/refunds?view=needs_review');
+    const card = page.getByRole('region', { name: 'Refund with no usable amount (0fd009)' });
+    await expect(card).toContainText(c.text);
+    expect(await axeViolations(page)).toEqual([]);
+    await expectNoHorizontalScroll(page);
+  });
+}
+
+test('a withdrawn request: the approver is shown why', async ({ page }) => {
+  const why = 'The system withdrew this request. The provider has the refund.';
+  await openReview(page, [{ ...NAMED, actions: [request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null })] }], '/refunds?view=needs_review');
+  await page.route(/\/actions\/[^/]+\/approve$/, (r) => r.fulfill(conflict('not_applicable', why)));
+  await page.getByRole('button', { name: /Approve request/ }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Reason').fill(REASON);
+  await dialog.getByRole('button', { name: 'Approve request' }).click();
+  await expect(page.getByText(why)).toBeVisible();
+  await expect(dialog).toBeHidden();
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
 });

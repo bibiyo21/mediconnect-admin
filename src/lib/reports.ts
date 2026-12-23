@@ -1,4 +1,5 @@
 import type { components } from '@mediconnect/api-client';
+import { formatReported } from './refunds';
 
 export type OperationalReport = components['schemas']['OperationalReportResource'];
 
@@ -89,7 +90,7 @@ export function formatMoney(row: MoneyRow): string {
 }
 
 /** The provider may name no usable currency; then there is nothing to format with, so the number is shown as it is. */
-export const outsideAmount = (row: { amount: number; formatted: string | null }) => row.formatted ?? `${row.amount}, no currency named`;
+export const outsideAmount = (row: { amount: number; currency: string; formatted: string | null }) => row.formatted ?? formatReported(row);
 
 export const OUTSIDE_BOOKS_NOTE = 'Refunds requested in this period where the payment provider shows money that MediConnect\'s books do not: another return, or a named amount that was not recorded.';
 export const BOOKING_NOTE = 'Bookings made in this period, shown in the status each one has now.';

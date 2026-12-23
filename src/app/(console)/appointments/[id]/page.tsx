@@ -7,7 +7,7 @@ import { ClinicPaymentCard } from '@/components/ClinicPayment';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import { addDays, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, noShowRefusalText, patientName, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
-import { formatMoney, outcomeUnknown } from '@/lib/refunds';
+import { formatMoney, outcomeUnknown, serverFailed } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
 
 type Action = { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
@@ -237,7 +237,7 @@ export default function Appointment() {
               {(open.kind === 'check_in' || open.kind === 'no_show') && proposal ? <> The open reschedule proposal for <strong>{when(proposal.starts_at)}</strong> is closed too.</> : null}
             </p>
             {pending ? <Notice tone="warning">We do not know if your request went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}
-            {error ? <Notice tone="error">{error instanceof ApiError && error.code === 'CONCURRENT_MODIFICATION' ? 'Another change is in progress. Please try again.' : userMessage(error)}</Notice> : null}
+            {error && !(pending && serverFailed(error)) ? <Notice tone="error">{error instanceof ApiError && error.code === 'CONCURRENT_MODIFICATION' ? 'Another change is in progress. Please try again.' : userMessage(error)}</Notice> : null}
             <div className="dialog__actions">
               <Button type="button" variant="secondary" disabled={busy} onClick={() => { setOpen(null); if (pending) reload(); }}>{pending ? 'Close and check' : 'Cancel'}</Button>
               <Button type="submit" variant={open.kind === 'no_show' ? 'danger' : undefined} loading={busy}>{pending ? 'Try again' : COPY[open.kind].confirm}</Button>

@@ -496,3 +496,14 @@ test('no-show refused for an online visit is explained in plain words and the ap
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
 });
+
+test('after a 500 only "we do not know" is said', async ({ page }) => {
+  await openDetail(page);
+  await page.route(PROPOSE_URL, (r) => r.fulfill(error(500, 'SERVER_ERROR')));
+  const dialog = await review(page);
+  await dialog.getByRole('button', { name: 'Send proposal' }).click();
+  await expect(dialog).toContainText('We do not know if your request went through');
+  await expect(dialog).not.toContainText('Something went wrong on our side');
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+});

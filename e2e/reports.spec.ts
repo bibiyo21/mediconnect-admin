@@ -126,6 +126,9 @@ test.describe('content', () => {
     await expect(outside.getByRole('cell', { name: '₱450.00' })).toBeVisible();
     await expect(outside.getByRole('cell', { name: '500, no currency named' })).toBeVisible();
     await expect(outside.getByRole('cell', { name: 'Not named', exact: true })).toBeVisible();
+    await expect(outside.getByRole('cell', { name: "700 XX (in the currency's smallest unit)" })).toBeVisible();
+    expect(await axeViolations(page)).toEqual([]);
+    await expectNoHorizontalScroll(page);
   });
 
   test('hides money when the API withholds it', async ({ page }) => {

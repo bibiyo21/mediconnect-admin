@@ -34,7 +34,7 @@ describe('two-person actions (D-10e, D-10f)', () => {
   });
 
   it('every new 409 reason_code has a plain message', () => {
-    for (const code of ['not_applicable', 'action_pending', 'amount_received', 'provider_has_refund', 'proof_not_available', 'amount_reported', 'requester_not_eligible', 'new_return']) {
+    for (const code of ['action_pending', 'amount_received', 'provider_has_refund', 'proof_not_available', 'amount_reported', 'requester_not_eligible', 'new_return']) {
       expect(ACTION_REFUSALS[code]).toBeTruthy();
     }
   });
@@ -72,22 +72,39 @@ describe('review and handled outside (D-10g)', () => {
 describe('review 6P-9, client findings', () => {
   const peso = { amount: 50_000, currency: 'PHP' };
 
-  it('M-2: a second return still on its way says to wait, not to settle', () => {
-    const waiting = reviewOf({ review_reason: 'RETURNED_TWICE', outside_books: null })!.text;
-    expect(waiting).toContain('Do not settle anything yet');
-    expect(waiting).not.toContain('Settle the rest');
-    expect(reviewOf({ review_reason: 'RETURNED_TWICE', outside_books: peso })!.text).toContain('Settle the rest');
+  const twice = (returns_on_their_way: number | undefined, outside_books: typeof peso | null = peso) =>
+    reviewOf({ review_reason: 'RETURNED_TWICE', outside_books, provider_reported: null, returns_on_their_way } as unknown as Refund)!.text;
+
+  it('M-3 (6P-10): settle only when nothing is on its way; a missing count also waits', () => {
+    for (const text of [twice(1), twice(2), twice(1, null), twice(undefined)]) {
+      expect(text).toContain('Do not settle anything yet');
+      expect(text).not.toContain('Settle the rest');
+    }
+    expect(twice(0)).toContain('Settle the rest');
+    expect(twice(0)).not.toContain('on its way');
+  });
+
+  it('m-3 (6P-10): a handled entry the provider no longer names is not "reported money again"', () => {
+    const text = (provider_reported: typeof peso | null) =>
+      reviewOf({ review_reason: 'REPORTED_AFTER_HANDLED', provider_reported, returns_on_their_way: 0 })!.text;
+    expect(text(null)).toBe('The provider no longer names an amount for an entry already handled outside MediConnect. Check with the provider.');
+    expect(text(peso)).toContain('reported money again');
+  });
+
+  it('m-4 (6P-10): not_applicable has no fixed text, so the server\'s reason is shown', () => {
+    expect(ACTION_REFUSALS.not_applicable).toBeUndefined();
   });
 
   it('words a later named amount and a changed amount', () => {
-    expect(reviewOf({ review_reason: 'REPORTED_AFTER_CLOSE', outside_books: peso })!.text).toBe('The provider named an amount after this entry was closed.');
-    expect(ACTION_REFUSALS.amount_changed).toContain('Reject this request and ask again');
+    expect(reviewOf({ review_reason: 'REPORTED_AFTER_CLOSE', provider_reported: peso, returns_on_their_way: 0 })!.text).toBe('The provider named an amount after this entry was closed.');
+    expect(ACTION_REFUSALS.amount_changed).toContain('or it names none any more. Reject this request and ask again');
   });
 
   it('n-4: an empty currency is named as such', () => {
     expect(formatReported({ amount: 500, currency: '' })).toBe('500, no currency named');
-    expect(outsideAmount({ amount: 500, formatted: null })).toBe('500, no currency named');
-    expect(outsideAmount({ amount: 500, formatted: '₱5.00' })).toBe('₱5.00');
+    expect(outsideAmount({ amount: 500, currency: '', formatted: null })).toBe('500, no currency named');
+    expect(outsideAmount({ amount: 500, currency: 'PHP', formatted: '₱5.00' })).toBe('₱5.00');
+    expect(outsideAmount({ amount: 500, currency: 'XX', formatted: null })).toBe("500 XX (in the currency's smallest unit)");
   });
 
   it('n-6: a closed entry with a later amount is not "no money"', () => {
