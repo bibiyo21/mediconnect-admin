@@ -96,7 +96,7 @@ describe('recovery codes and another person (m-2)', () => {
     expect(screen.getByText(/ask a Super Admin to reset/)).toBeTruthy();
   });
 
-  it('also for somebody who still has to set up two-step verification', async () => {
+  it('also for somebody who still has to set up two-step sign-in', async () => {
     await setup('mfa');
     await showCodes();
     routes['GET /auth/me'] = MFA;

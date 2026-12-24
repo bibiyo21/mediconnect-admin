@@ -304,7 +304,7 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
       try {
         onRead(unwrap(await api.POST('/clinics/{clinicId}/members', { params: { path: { clinicId: clinic.id } }, body: { email: email.trim(), member_role: role as 'CLINIC_STAFF' } })) as ClinicDetail);
         setEmail('');
-        setOutcome({ tone: 'success', text: 'Invitation sent. They join the clinic when they accept it in the MediConnect app.' });
+        setOutcome({ tone: 'success', text: 'Invitation saved. We do not send an email. Ask them to sign in to MediConnect with this address, verified, and open Clinic invitations.' });
       } catch (e) {
         if (!outcomeUnknown(e)) throw e;
         setOutcome({ tone: 'warning', text: 'We do not know if the invitation was sent. Check the Waiting list before inviting again.' });
@@ -313,7 +313,7 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
     });
   };
   const remove = (memberId: string, label: string) => void run(memberId, async () => {
-    onDone(unwrap(await api.DELETE('/clinics/{clinicId}/members/{memberId}', { params: { path: { clinicId: clinic.id, memberId } } })) as ClinicDetail, `Removed ${label}.`);
+    onDone(unwrap(await api.DELETE('/clinics/{clinicId}/members/{memberId}', { params: { path: { clinicId: clinic.id, memberId } } })) as ClinicDetail, `Removed ${label}. Older invitations to this person stop working. To invite them again, withdraw those and send a new one.`);
   });
 
   return (

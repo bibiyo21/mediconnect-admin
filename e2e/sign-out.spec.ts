@@ -15,7 +15,7 @@ const failures: { name: string; url: string; handler: (r: Route) => Promise<void
 const callers: { name: string; path: string; heading: string; options: Parameters<typeof mockApi>[1] }[] = [
   { name: 'console header', path: '/', heading: 'Overview', options: {} },
   { name: 'no-access screen', path: '/', heading: 'No access', options: { roles: ['PATIENT'] } },
-  { name: 'MFA setup', path: '/mfa/setup', heading: 'Set up two-step verification', options: { session: 'mfaSetup' } },
+  { name: 'MFA setup', path: '/mfa/setup', heading: 'Set up two-step sign-in', options: { session: 'mfaSetup' } },
 ];
 
 async function open(page: Page, caller: (typeof callers)[number]) {

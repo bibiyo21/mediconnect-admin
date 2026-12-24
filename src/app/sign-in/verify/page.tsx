@@ -49,7 +49,7 @@ export default function VerifySignIn() {
   return (
     <main id="content" className="auth">
       <form className="auth__card stack" onSubmit={submit}>
-        <h1>Two-step verification</h1>
+        <h1>Two-step sign-in</h1>
         <p className="muted">{useRecovery ? 'Enter one of the recovery codes you saved. Each works once.' : 'Enter the 6-digit code from your authenticator app.'}</p>
         {error ? <Notice tone="error">{error}</Notice> : null}
         <TextField

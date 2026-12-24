@@ -1,6 +1,6 @@
 'use client';
 
-/** A Super Admin resets the two-step verification of a staff member who lost it (POST /admin/users/{id}/mfa-reset). */
+/** A Super Admin resets the two-step sign-in of a staff member who lost it (POST /admin/users/{id}/mfa-reset). */
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Button, Card, Notice, TextField } from '@/components/ui';
@@ -49,12 +49,12 @@ export function StaffMfaReset({ user, onReset }: { user: AdminUser; onReset: () 
   };
 
   return (
-    <Card title="Reset two-step verification">
+    <Card title="Reset two-step sign-in">
       {done === 'RESET' ? (
         <Notice tone="success">
-          Two-step verification was reset and the account was signed out everywhere. The person sets it up again at the next sign-in, in {setupUrl
-            ? <>the administration console: <a href={setupUrl} target="_blank" rel="noopener noreferrer">{setupUrl}</a> (opens a new tab).</>
-            : 'the administration console; they ask their administrator for the address.'}
+          Two-step sign-in was reset and the account was signed out everywhere. The person sets it up again at the next sign-in, in {setupUrl
+            ? <>the clinic console: <a href={setupUrl} target="_blank" rel="noopener noreferrer">{setupUrl}</a> (opens a new tab).</>
+            : 'the clinic console; they ask their administrator for the address.'}
         </Notice>
       ) : null}
       {done === 'PENDING_SECOND_APPROVAL' ? <Notice tone="warning">Nothing has changed yet. A different Super Admin must approve this reset within 72 hours. <Link href="/role-requests">Open Approvals</Link></Notice> : null}
@@ -65,7 +65,7 @@ export function StaffMfaReset({ user, onReset }: { user: AdminUser; onReset: () 
         <form className="stack" onSubmit={(e) => void submit(e)}>
           <p className="muted">For a staff member who lost their authenticator app and recovery codes. Check who is asking first. You will be asked for an authenticator code.</p>
           <TextField label="Reason for the reset" hint="Recorded in the audit log, for example a ticket number." value={reason} readOnly={unknown || write.busy} onChange={(e) => setReason(e.target.value)} error={fieldError(error, 'reason')} required minLength={5} maxLength={1000} />
-          <Button type="submit" variant="danger" loading={write.busy}>{unknown ? 'Try again' : 'Reset two-step verification'}</Button>
+          <Button type="submit" variant="danger" loading={write.busy}>{unknown ? 'Try again' : 'Reset two-step sign-in'}</Button>
         </form>
       ) : null}
     </Card>

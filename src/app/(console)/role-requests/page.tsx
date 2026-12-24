@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Changes that need a second Super Admin: giving or removing a sensitive role, and resetting the two-step verification of an account
+ * Changes that need a second Super Admin: giving or removing a sensitive role, and resetting the two-step sign-in of an account
  * that holds one. The server says what this person may do with each request (can_approve, can_reject, can_cancel).
  */
 import type { components } from '@mediconnect/api-client';
@@ -31,7 +31,7 @@ const WORDS: Record<Action, { button: string; title: string; done: string }> = {
 };
 
 export const what = (r: Pick<Request, 'action' | 'role'>) =>
-  r.action === 'MFA_RESET' ? `Reset two-step verification (account holds ${r.role})` : r.action === 'REVOKE' ? `Remove the role ${r.role}` : `Give the role ${r.role}`;
+  r.action === 'MFA_RESET' ? `Reset two-step sign-in (account holds ${r.role})` : r.action === 'REVOKE' ? `Remove the role ${r.role}` : `Give the role ${r.role}`;
 
 const resetOn = (at: string) => `Two-step sign-in was reset on ${formatDateTime(at)} (Manila). Ask why before you approve.`;
 
@@ -159,7 +159,7 @@ function Requests() {
         {open ? (
           <form onSubmit={(e) => void submit(e)} className="stack" noValidate>
             <h2 id="decide-title">{WORDS[open.action].title}</h2>
-            <p><strong>{what(open.request)}</strong> for {open.request.target.email}.{open.action === 'approve' && open.request.action === 'MFA_RESET' ? ' Approving signs the person out everywhere. They set two-step verification up again at the next sign-in.' : ''}</p>
+            <p><strong>{what(open.request)}</strong> for {open.request.target.email}.{open.action === 'approve' && open.request.action === 'MFA_RESET' ? ' Approving signs the person out everywhere. They set two-step sign-in up again at the next sign-in.' : ''}</p>
             {open.action === 'approve' && open.request.target_mfa_reset_at ? <Notice tone="warning">{resetOn(open.request.target_mfa_reset_at)}</Notice> : null}
             {unknown ? <Notice tone="warning">We do not know if this went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}
             {error && !reasonError ? <Notice tone="error">{userMessage(error)}</Notice> : null}

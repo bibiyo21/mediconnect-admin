@@ -8,7 +8,7 @@ import { DOCTOR_ID, mockApi, users } from './helpers';
 const PHASE = 'phase-2';
 const shots = [
   { feature: 'admin', name: 'admin-sign-in', path: '/sign-in', heading: 'MediConnect Console', session: 'signedOut' as const },
-  { feature: 'admin', name: 'admin-mfa-setup', path: '/mfa/setup', heading: 'Set up two-step verification', session: 'mfaSetup' as const },
+  { feature: 'admin', name: 'admin-mfa-setup', path: '/mfa/setup', heading: 'Set up two-step sign-in', session: 'mfaSetup' as const },
   { feature: 'admin', name: 'admin-overview', path: '/', heading: 'Overview' },
   { feature: 'admin', name: 'admin-users', path: '/users', heading: 'Users' },
   { feature: 'admin', name: 'admin-user-detail', path: `/users/${users[0].id}`, heading: 'Ana Santos' },

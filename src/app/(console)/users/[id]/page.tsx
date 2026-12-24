@@ -98,7 +98,7 @@ export default function UserDetail() {
             <dt>Email</dt><dd>{shown.email ?? '—'}</dd>
             <dt>Mobile</dt><dd>{shown.mobile_masked ?? '—'}</dd>
             <dt>Roles</dt><dd>{shown.roles.join(', ') || '—'}</dd>
-            <dt>Two-step verification</dt><dd>{shown.mfa_enrolled ? 'Set up' : 'Not set up'}</dd>
+            <dt>Two-step sign-in</dt><dd>{shown.mfa_enrolled ? 'Set up' : 'Not set up'}</dd>
             <dt>Last sign-in</dt><dd>{formatDateTime(shown.last_login_at)}</dd>
             <dt>Created</dt><dd>{formatDateTime(shown.created_at)}</dd>
             {shown.deletion_requested_at ? (<><dt>Deletion requested</dt><dd>{formatDateTime(shown.deletion_requested_at)}</dd></>) : null}
@@ -128,7 +128,7 @@ export default function UserDetail() {
                 </label>
               ))}
             </fieldset>
-            <p className="muted small">ADMIN cannot be combined with SUPER_ADMIN or MEDICAL_ADMIN (D-32). Privileged roles must set up two-step verification at their next sign-in.</p>
+            <p className="muted small">ADMIN cannot be combined with SUPER_ADMIN or MEDICAL_ADMIN (D-32). Privileged roles must set up two-step sign-in at their next sign-in.</p>
             <TextField label="Reason for the change" value={roleReason} onChange={(e) => setRoleReason(e.target.value)} required minLength={5} />
             <Button type="submit" variant="secondary" loading={busy === 'roles'}>Save roles</Button>
           </form>

@@ -83,7 +83,7 @@ async function openStaff(page: Page, answer: (route: Route) => unknown, over: ob
 }
 const reset = async (page: Page) => {
   await page.getByLabel('Reason for the reset').fill('Ticket 42: the phone was lost');
-  await page.getByRole('button', { name: 'Reset two-step verification' }).press('Enter');
+  await page.getByRole('button', { name: 'Reset two-step sign-in' }).press('Enter');
 };
 
 test('a Super Admin resets a staff member: reason, fresh code, one key, retried after a lost answer', async ({ page }) => {
@@ -95,7 +95,7 @@ test('a Super Admin resets a staff member: reason, fresh code, one key, retried 
   await expect(page.getByText('We do not know if the reset went through.', { exact: false })).toBeVisible();
   await clean(page);
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByText('Two-step verification was reset and the account was signed out everywhere.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Two-step sign-in was reset and the account was signed out everywhere.', { exact: false })).toBeVisible();
   await expect(page.getByText('Not set up')).toBeVisible();
   await clean(page);
   expect(sent).toHaveLength(2);
@@ -112,12 +112,12 @@ test('a reset that needs a second Super Admin says nothing changed yet', async (
   await clean(page);
 });
 
-test('no reset is offered to an ADMIN, for a patient, or without two-step verification', async ({ page }) => {
+test('no reset is offered to an ADMIN, for a patient, or without two-step sign-in', async ({ page }) => {
   await mockApi(page, { roles: ['ADMIN'] });
   await page.route(new RegExp(`/api/v1/admin/users/${STAFF}$`), (r) => r.fulfill(ok(staff())));
   await page.goto(`/users/${STAFF}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Cora Reyes' })).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole('button', { name: 'Reset two-step verification' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reset two-step sign-in' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Approvals' })).toHaveCount(0);
   await page.goto('/role-requests');
   await expect(page.getByText('Only Super Admins can see approval requests.')).toBeVisible({ timeout: 60_000 });
@@ -145,7 +145,7 @@ for (const [action, button, submit, done] of [
       return r.fulfill(ok(request({ status: 'APPROVED' })));
     });
     await openRequests(page, () => (open ? [request(action === 'cancel' ? { can_approve: false, can_reject: false, can_cancel: true } : {})] : []));
-    await expect(page.getByRole('heading', { name: 'Reset two-step verification (account holds FINANCE_OFFICER)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Reset two-step sign-in (account holds FINANCE_OFFICER)' })).toBeVisible();
     await clean(page);
     await page.getByRole('button', { name: button, exact: true }).press('Enter');
     const dialog = page.getByRole('dialog');
@@ -180,7 +180,7 @@ for (const [name, url] of [['named and linked', `https://console.example.test/mf
     await openStaff(page, (r) => r.fulfill(ok({ status: 'RESET', request_id: null, setup_url: url })));
     await reset(page);
     await verifyStepUp(page);
-    const done = page.getByRole('status').filter({ hasText: 'Two-step verification was reset' });
+    const done = page.getByRole('status').filter({ hasText: 'Two-step sign-in was reset' });
     await expect(done).toBeVisible();
     if (url) await expect(done.getByRole('link', { name: url })).toHaveAttribute('href', url);
     else {

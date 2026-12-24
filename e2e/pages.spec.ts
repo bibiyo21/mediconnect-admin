@@ -3,7 +3,7 @@ import { APPOINTMENT_ID, DOCTOR_ID, axeViolations, expectNoHorizontalScroll, moc
 
 const pages: { path: string; heading: string; session?: 'signedIn' | 'signedOut' | 'mfaSetup'; roles?: string[] }[] = [
   { path: '/sign-in', heading: 'MediConnect Console', session: 'signedOut' as const },
-  { path: '/mfa/setup', heading: 'Set up two-step verification', session: 'mfaSetup' as const },
+  { path: '/mfa/setup', heading: 'Set up two-step sign-in', session: 'mfaSetup' as const },
   { path: '/', heading: 'Overview' },
   { path: '/users', heading: 'Users' },
   { path: `/users/${users[0].id}`, heading: 'Ana Santos' },

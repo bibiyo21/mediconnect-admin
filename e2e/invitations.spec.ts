@@ -73,7 +73,7 @@ test('already a member and already invited are said at the field, and nothing is
   await expect(field).toHaveAttribute('aria-invalid', 'true');
   await invite(page, 'eva.cruz@example.test');
   await expect(staff.getByText('You have already invited this address here.')).toBeVisible();
-  await expect(staff.getByText('Invitation sent.', { exact: false })).toHaveCount(0);
+  await expect(staff.getByText('Invitation saved.', { exact: false })).toHaveCount(0);
   await expect(field).toHaveValue('eva.cruz@example.test');
   await expectNoHorizontalScroll(page);
   expect(await axeViolations(page)).toEqual([]);
@@ -126,7 +126,7 @@ test('a lost answer claims nothing and reads the waiting list again', async ({ p
   await invite(page, 'dan.lim@example.test');
   await reread;
   await expect(staff.getByText('We do not know if the invitation was sent. Check the Waiting list before inviting again.')).toBeVisible();
-  await expect(staff.getByText('Invitation sent.', { exact: false })).toHaveCount(0);
+  await expect(staff.getByText('Invitation saved.', { exact: false })).toHaveCount(0);
 
   await staff.getByRole('button', { name: /^Withdraw the invitation/ }).click();
   reread = page.waitForRequest((r) => LIST.test(r.url()) && r.method() === 'GET');
@@ -147,8 +147,37 @@ test('the invite button shows pending and sends once', async ({ page }) => {
   const button = staff.getByRole('button', { name: 'Invite staff member' });
   await expect(button).toHaveAttribute('aria-busy', 'true');
   await expect(button).toBeDisabled();
-  await expect(staff.getByText('Invitation sent.', { exact: false })).toHaveCount(0);
+  await expect(staff.getByText('Invitation saved.', { exact: false })).toHaveCount(0);
   release();
-  await expect(staff.getByText('Invitation sent.', { exact: false })).toBeVisible();
+  await expect(staff.getByText('Invitation saved.', { exact: false })).toBeVisible();
   expect(posts).toBe(1);
+});
+
+const SAVED = 'Invitation saved. We do not send an email. Ask them to sign in to MediConnect with this address, verified, and open Clinic invitations.';
+
+test('a saved invitation says that no email goes out, the same for every address', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  const staff = await open(page);
+  for (const email of ['dan.lim@example.test', 'nobody.here@example.test']) {
+    await invite(page, email);
+    await expect(staff.getByLabel('Their email address')).toHaveValue('');
+    await expect(staff.getByText(SAVED, { exact: true })).toBeVisible();
+  }
+  await expect(staff.getByText('Invitation sent.', { exact: false })).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+});
+
+test('removing a member says that older invitations to them stop working', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  const read = page.waitForResponse((r) => r.url().endsWith('/management'));
+  const staff = await open(page);
+  // The clinic as the server has it after the removal: the page takes it from the answer.
+  const { data } = (await (await read).json()) as { data: object };
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/members\/[^/?]+$/, (r) => r.fulfill(body(200, { success: true, data: { ...data, members: [] }, meta: {}, message: null })));
+  await staff.getByRole('button', { name: 'Remove Cora Reyes' }).click();
+  await expect(page.getByText('Removed Cora Reyes. Older invitations to this person stop working. To invite them again, withdraw those and send a new one.', { exact: true })).toBeVisible();
+  await expect(staff.getByText('No staff yet.')).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
 });

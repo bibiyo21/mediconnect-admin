@@ -98,7 +98,7 @@ export default function MfaSetup() {
         <div className="auth__card stack">
           <h1>Save your recovery codes</h1>
           <p>Each code signs you in once if you lose your phone. Store them somewhere safe; they will not be shown again.</p>
-          <p className="muted">If you leave this page before saving them, make a new set under &quot;Recovery codes&quot; in the console, or ask a Super Admin to reset two-step verification.</p>
+          <p className="muted">If you leave this page before saving them, make a new set under &quot;Recovery codes&quot; in the console, or ask a Super Admin to reset two-step sign-in.</p>
           <ul className="codes" aria-label="Recovery codes">
             {recoveryCodes.map((c) => <li key={c}><code>{c}</code></li>)}
           </ul>
@@ -111,7 +111,7 @@ export default function MfaSetup() {
   return (
     <main id="content" className="auth">
       <form className="auth__card stack" method="post" onSubmit={(e) => void (setup ? confirm(e) : start(e))}>
-        <h1>Set up two-step verification</h1>
+        <h1>Set up two-step sign-in</h1>
         <p className="muted">Console accounts need an authenticator app (for example Google Authenticator or Microsoft Authenticator).</p>
         {status === 'unavailable' ? <SessionUnavailable /> : null}
         {error ? <Notice tone="error">{error}</Notice> : null}

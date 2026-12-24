@@ -56,7 +56,7 @@ it.each([
   });
   fireEvent.change(screen.getByLabelText('Reason for the reset'), { target: { value: 'Ticket 42: phone lost' } });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Reset two-step verification' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset two-step sign-in' }));
     await tick();
   });
   expect(keys).toHaveLength(1);

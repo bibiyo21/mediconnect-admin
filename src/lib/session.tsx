@@ -80,7 +80,7 @@ function unlessAborted(promise: Promise<void> | undefined, signal?: AbortSignal)
 }
 
 export const MOVED_ACCOUNT = 'Another account is now signed in here. Your last action was not carried out.';
-export const CODES_LOST = 'Recovery codes were closed before anyone confirmed they were saved. They cannot be shown again. You can make a new set under "Recovery codes". If you have lost your authenticator app, ask a Super Admin to reset two-step verification.';
+export const CODES_LOST = 'Recovery codes were closed before anyone confirmed they were saved. They cannot be shown again. You can make a new set under "Recovery codes". If you have lost your authenticator app, ask a Super Admin to reset two-step sign-in.';
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>('loading');

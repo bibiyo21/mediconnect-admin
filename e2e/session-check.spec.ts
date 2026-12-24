@@ -73,7 +73,7 @@ test('the code step never says "Sign-in expired" while the session is opening', 
   const checking = page.waitForRequest(ME);
   await page.getByRole('button', { name: 'Verify' }).click();
   await checking;
-  await expect(page.getByRole('heading', { name: 'Two-step verification' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Two-step sign-in' })).toBeVisible();
   await expect(page.getByText('Sign-in expired')).toHaveCount(0);
   release();
   await expect(overview(page)).toBeVisible();

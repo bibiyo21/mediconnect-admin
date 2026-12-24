@@ -16,7 +16,7 @@ test('sign in: wrong password, then password and authenticator code', async ({ p
 
   await page.getByLabel('Password').fill('Correct-horse-42');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Two-step verification' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Two-step sign-in' })).toBeVisible();
 
   await page.getByLabel('6-digit code').fill('000000');
   await page.getByRole('button', { name: 'Verify' }).click();
@@ -167,7 +167,7 @@ test('a clinic manager lands on their clinics, edits weekly hours and invites st
   const post = page.waitForRequest((r) => r.url().endsWith('/members') && r.method() === 'POST');
   await staff.getByRole('button', { name: 'Invite staff member' }).click();
   expect((await post).postDataJSON()).toEqual({ email: 'dan.lim@example.test', member_role: 'CLINIC_MANAGER' });
-  await expect(staff.getByText('Invitation sent.', { exact: false })).toBeVisible();
+  await expect(staff.getByText('Invitation saved.', { exact: false })).toBeVisible();
   await expect(staff.getByRole('list', { name: 'Waiting invitations' }).getByText('dan.lim@example.test')).toBeVisible();
   await expect(staff.getByRole('list', { name: 'Staff members' }).getByRole('listitem')).toHaveCount(1);
 });
@@ -320,7 +320,7 @@ test('recovery codes go when somebody else signs in, and the page says how to ge
   await showSetupKey(page);
   await page.getByLabel('6-digit code').fill('123456', { timeout: 60_000 });
   await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(page.getByText('ask a Super Admin to reset two-step verification')).toBeVisible();
+  await expect(page.getByText('ask a Super Admin to reset two-step sign-in')).toBeVisible();
   await expectNoHorizontalScroll(page);
   expect(await axeViolations(page)).toEqual([]);
 
