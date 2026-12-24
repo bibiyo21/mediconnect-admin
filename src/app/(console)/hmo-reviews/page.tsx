@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { type Outcome } from '@/components/hmo';
 import { ReviewActions } from '@/components/hmo-review';
-import { Badge, Card, Notice, PageHeader, Pagination, SelectField, StateMessage } from '@/components/ui';
+import { Badge, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, Results } from '@/components/ui';
 import { api, unwrap } from '@/lib/api';
 import { hmoMessage, NOT_ON_REGISTER, VERIFICATION, type Acceptance, type Accreditation } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
@@ -18,7 +18,7 @@ export default function HmoReviews() {
   const [status, setStatus] = useState<(typeof STATUSES)[number]>('PENDING');
   const [page, setPage] = useState(1);
   const [outcome, setOutcome] = useState<Outcome>(null);
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const result = await api.GET(kind === 'accreditations' ? '/admin/hmo-reviews/accreditations' : '/admin/hmo-reviews/acceptances', { params: { query: { status, page, per_page: 25 } } });
     return { kind, rows: unwrap(result) as unknown[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
   }, [kind, status, page]);
@@ -43,10 +43,12 @@ export default function HmoReviews() {
       </div>
       {loading && !current ? <StateMessage state="loading" message="Loading reviews" /> : null}
       {error ? <StateMessage state="error" message={hmoMessage(error)} onRetry={reload} /> : null}
-      {!error && current && current.rows.length === 0 ? <StateMessage state="empty" message="Nothing to review here." /> : null}
-      {!error && current?.kind === 'accreditations' ? (current.rows as Accreditation[]).map((a) => <AccreditationRow key={a.id} item={a} />) : null}
-      {!error && current?.kind === 'acceptances' ? (current.rows as Acceptance[]).map((a) => <AcceptanceRow key={a.id} item={a} onDone={done} reload={refused} />) : null}
-      {!error && current?.meta && (current.rows.length > 0 || page > 1) ? <Pagination page={current.meta.page} lastPage={current.meta.last_page} total={current.meta.total} onPage={setPage} /> : null}
+      <Results stale={stale && current !== null}>
+        {!error && current && current.rows.length === 0 ? <StateMessage state="empty" message="Nothing to review here." /> : null}
+        {!error && current?.kind === 'accreditations' ? (current.rows as Accreditation[]).map((a) => <AccreditationRow key={a.id} item={a} />) : null}
+        {!error && current?.kind === 'acceptances' ? (current.rows as Acceptance[]).map((a) => <AcceptanceRow key={a.id} item={a} onDone={done} reload={refused} />) : null}
+      </Results>
+      {!error && current?.meta && (current.rows.length > 0 || page > 1) ? <Pagination page={current.meta.page} lastPage={current.meta.last_page} total={current.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

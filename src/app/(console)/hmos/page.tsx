@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { EMPTY_ORGANIZATION, HMO_TABS, organizationBody, OrganizationInputs, Tabs, useHmoWrite, WriteForm } from '@/components/hmo';
-import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, unwrap } from '@/lib/api';
 import { hmoMessage, VERIFICATION, type Hmo } from '@/lib/hmos';
 import { useDebounced } from '@/lib/useDebounced';
@@ -21,7 +21,7 @@ export default function HmoDirectory() {
 
   const term = useDebounced(q.trim());
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const result = await api.GET('/admin/hmos', { params: { query: {
       page, per_page: 25,
       ...(term ? { q: term } : {}),
@@ -50,23 +50,25 @@ export default function HmoDirectory() {
 
       {loading && !data ? <StateMessage state="loading" message="Loading organizations" /> : null}
       {error ? <StateMessage state="error" message={hmoMessage(error)} onRetry={reload} /> : null}
-      {!error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No organization matches." /> : null}
-      {!error && data && data.rows.length > 0 ? (
-        <Card>
-          <ul className="settings-list">
-            {data.rows.map((h) => (
-              <li key={h.id}>
-                <Link href={`/hmos/${h.id}`}>{h.canonical_name}</Link>
-                <span className="badges">
-                  <Badge tone={VERIFICATION[h.verification_status]?.tone}>{VERIFICATION[h.verification_status]?.label ?? h.verification_status}</Badge>
-                  {h.status === 'ACTIVE' ? null : <Badge>{h.status === 'MERGED' ? 'Merged' : 'Inactive'}</Badge>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      ) : null}
-      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
+      <Results stale={stale || q.trim() !== term && data !== null}>
+        {!error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No organization matches." /> : null}
+        {!error && data && data.rows.length > 0 ? (
+          <Card>
+            <ul className="settings-list">
+              {data.rows.map((h) => (
+                <li key={h.id}>
+                  <Link href={`/hmos/${h.id}`}>{h.canonical_name}</Link>
+                  <span className="badges">
+                    <Badge tone={VERIFICATION[h.verification_status]?.tone}>{VERIFICATION[h.verification_status]?.label ?? h.verification_status}</Badge>
+                    {h.status === 'ACTIVE' ? null : <Badge>{h.status === 'MERGED' ? 'Merged' : 'Inactive'}</Badge>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        ) : null}
+      </Results>
+      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

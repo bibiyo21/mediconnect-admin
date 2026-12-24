@@ -3,45 +3,68 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, Card, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, fieldError, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import type { ClinicSummary } from '@/lib/clinics';
 import { hasRole, useSession } from '@/lib/session';
+import { useDebounced } from '@/lib/useDebounced';
 import { useLoad } from '@/lib/useLoad';
+
+type Meta = { page: number; last_page: number; total: number };
 
 /** Admins see every clinic and can add one; clinic managers and staff see the clinics they belong to. */
 export default function Clinics() {
   const { account } = useSession();
   const isAdmin = hasRole(account, 'SUPER_ADMIN', 'ADMIN');
-  const { data, error, loading, reload } = useLoad(async () => {
-    if (isAdmin) return unwrap(await api.GET('/admin/clinics', { params: { query: { per_page: 100 } as never } })) as ClinicSummary[];
-    return unwrap(await api.GET('/me/clinics')) as ClinicSummary[];
-  }, [isAdmin]);
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const typed = q.trim();
+  const term = useDebounced(typed);
+  // The server takes 2 or more letters.
+  const search = isAdmin && term.length >= 2 ? term : '';
+  const { data, error, loading, stale, reload } = useLoad(async () => {
+    if (!isAdmin) return { rows: unwrap(await api.GET('/me/clinics')) as ClinicSummary[], meta: undefined };
+    const result = await api.GET('/admin/clinics', { params: { query: { page, per_page: 25, ...(search ? { 'filter[search]': search } : {}) } as never } });
+    return { rows: unwrap(result) as ClinicSummary[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
+  }, [isAdmin, page, search]);
+  const rows = data?.rows ?? [];
+  // Also while the search box waits for typing to stop.
+  const outdated = stale || (isAdmin && data !== null && typed !== term);
+  const empty = !isAdmin ? 'You are not a member of any clinic yet. A clinic manager can add you.'
+    : search ? 'No clinic name starts with that.' : 'No clinics yet. Add the first one above.';
 
   return (
     <>
       <PageHeader title="Clinics" description={isAdmin ? 'Every clinic on MediConnect.' : 'The clinics you work at.'} />
       {isAdmin ? <NewClinic onCreated={reload} /> : null}
-      {loading && !data ? <StateMessage state="loading" message="Loading clinics" /> : null}
-      {error ? <StateMessage state="error" message={userMessage(error)} onRetry={reload} /> : null}
-      {data && data.length === 0 ? <StateMessage state="empty" message={isAdmin ? 'No clinics yet. Add the first one above.' : 'You are not a member of any clinic yet. A clinic manager can add you.'} /> : null}
-      {data && data.length > 0 ? (
-        <div className="table-wrap" role="region" aria-label="Clinics table" tabIndex={0}>
-          <table className="table">
-            <thead><tr><th scope="col">Clinic</th><th scope="col">Organization</th><th scope="col">Locations</th><th scope="col">Status</th></tr></thead>
-            <tbody>
-              {data.map((c) => (
-                <tr key={c.id}>
-                  <td><Link href={`/clinics/${c.id}`}>{c.name}</Link></td>
-                  <td>{c.organization.name}</td>
-                  <td>{c.location_count} {c.cities.length ? <span className="muted">· {c.cities.join(', ')}</span> : null}</td>
-                  <td>{c.status === 'ACTIVE' ? <Badge tone="success">Active</Badge> : <Badge>Inactive</Badge>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {isAdmin ? (
+        <div className="filters" role="search" aria-label="Find a clinic">
+          <TextField label="Search by name" hint="The first 2 or more letters of the name." value={q} maxLength={100} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
         </div>
       ) : null}
+      {loading && !data ? <StateMessage state="loading" message="Loading clinics" /> : null}
+      {error ? <StateMessage state="error" message={userMessage(error)} onRetry={reload} /> : null}
+      <Results stale={outdated}>
+        {data && rows.length === 0 && !loading ? <StateMessage state="empty" message={empty} /> : null}
+        {rows.length > 0 ? (
+          <div className="table-wrap" role="region" aria-label="Clinics table" tabIndex={0}>
+            <table className="table">
+              <thead><tr><th scope="col">Clinic</th><th scope="col">Organization</th><th scope="col">Locations</th><th scope="col">Status</th></tr></thead>
+              <tbody>
+                {rows.map((c) => (
+                  <tr key={c.id}>
+                    <td><Link href={`/clinics/${c.id}`}>{c.name}</Link></td>
+                    <td>{c.organization.name}</td>
+                    <td>{c.location_count} {c.cities.length ? <span className="muted">· {c.cities.join(', ')}</span> : null}</td>
+                    <td>{c.status === 'ACTIVE' ? <Badge tone="success">Active</Badge> : <Badge>Inactive</Badge>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </Results>
+      {data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

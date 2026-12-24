@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
-import { Button, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Button, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { ROLES, StatusBadge } from '@/components/users';
 import { api, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
@@ -14,14 +14,14 @@ export default function Users() {
   const [filters, setFilters] = useState<Filters>(draft);
   const [page, setPage] = useState(1);
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const filter: Record<string, string> = {};
     if (filters.search.trim().length >= 2) filter.search = filters.search.trim();
     if (filters.status) filter.status = filters.status;
     if (filters.role) filter.role = filters.role;
     const query = { page, per_page: 25, ...Object.fromEntries(Object.entries(filter).map(([k, v]) => [`filter[${k}]`, v])) };
     const result = await api.GET('/admin/users', { params: { query: query as never } });
-    return { users: unwrap(result), meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
+    return { users: unwrap(result), filters, meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
   }, [filters, page]);
 
   const apply = (event: FormEvent) => {
@@ -45,15 +45,15 @@ export default function Users() {
           <option value="">Any role</option>
           {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
         </SelectField>
-        <Button type="submit" variant="secondary">Apply filters</Button>
+        <Button type="submit" variant="secondary" pending={stale && data?.filters !== filters}>Apply filters</Button>
         <p id="user-search-help" className="muted small filters__help">Search matches the start of an email address, or the last 4 or more digits of a mobile number.</p>
       </form>
 
       {loading && !data ? <StateMessage state="loading" message="Loading users" /> : null}
       {error ? <StateMessage state="error" message={userMessage(error)} onRetry={reload} /> : null}
-      {data && data.users.length === 0 ? <StateMessage state="empty" message="No accounts match these filters." /> : null}
-      {data && data.users.length > 0 ? (
-        <>
+      <Results stale={stale}>
+        {data && data.users.length === 0 ? <StateMessage state="empty" message="No accounts match these filters." /> : null}
+        {data && data.users.length > 0 ? (
           <div className="table-wrap" role="region" aria-label="Users table" tabIndex={0}>
             <table className="table">
               <thead>
@@ -80,9 +80,9 @@ export default function Users() {
               </tbody>
             </table>
           </div>
-          {data.meta ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
-        </>
-      ) : null}
+        ) : null}
+      </Results>
+      {data?.meta && data.users.length > 0 ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

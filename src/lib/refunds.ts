@@ -65,13 +65,18 @@ export const REVIEW_REASONS: Record<ReviewReason, { label: string; text: string 
 
 /**
  * The wording for a flagged refund. "Returned more than once" says to settle only when the server says nothing is on
- * its way (a missing count also waits); a handled entry the provider names no amount for is not "reported money again".
+ * its way (a missing count also waits), and someone the server offers no way to do so is told why; a handled entry the
+ * provider names no amount for is not "reported money again".
  */
-export function reviewOf({ review_reason, provider_reported, returns_on_their_way }: Pick<Refund, 'review_reason' | 'provider_reported' | 'returns_on_their_way'>) {
+export function reviewOf({ review_reason, provider_reported, returns_on_their_way, status, available_actions, actions }: Pick<Refund, 'review_reason' | 'provider_reported' | 'returns_on_their_way' | 'status' | 'available_actions' | 'actions'>) {
   if (!review_reason) return null;
   const why = REVIEW_REASONS[review_reason];
   if (review_reason === 'RETURNED_TWICE' && returns_on_their_way !== 0) {
     return { ...why, text: 'A second return may be on its way. Do not settle anything yet. MediConnect keeps asking the provider.' };
+  }
+  // Nothing is on its way and no request waits, so only being connected keeps the server from offering to record it.
+  if (review_reason === 'RETURNED_TWICE' && status === 'SUCCEEDED' && available_actions.length === 0 && !actions.some((a) => a.status === 'PENDING')) {
+    return { ...why, text: `${why.text} Someone else must do this: you are connected to the cancellation, the appointment or the money.` };
   }
   if (review_reason === 'REPORTED_AFTER_HANDLED' && !provider_reported) {
     return { ...why, text: 'The provider no longer names an amount for an entry already handled outside MediConnect. Check with the provider.' };

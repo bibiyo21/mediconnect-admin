@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, ApiError, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import {
   clinicPaymentMessage, MISSING_GROUPS, SHORTFALL_REASONS, VIEWS, VIEW_ROLES, VOID_REASONS, VOID_ROLES,
@@ -133,18 +133,20 @@ function Screen() {
         <p className="muted">Charged on recorded payments and not collected. It is owed to MediConnect and is not money received.</p>
         {(balances.loading && !balances.data) || pastEnd ? <StateMessage state="loading" message="Loading balances" /> : null}
         {balances.error ? <StateMessage state="error" message={userMessage(balances.error)} onRetry={balances.reload} /> : null}
-        {!balances.error && !pastEnd && balances.data && balances.data.rows.length === 0 ? <StateMessage state="empty" message={clinic ? 'This clinic owes no commission.' : 'No clinic owes commission.'} /> : null}
-        {!balances.error && balances.data && balances.data.rows.length > 0 ? (
-          <ul className="settings-list">
-            {balances.data.rows.map((b) => (
-              <li key={`${b.clinic.id}-${b.currency}`}>
-                <span>{b.clinic.name}: <strong>{b.formatted} owed</strong></span>
-                {clinic ? null : <Button variant="ghost" aria-label={`Show only this clinic: ${b.clinic.name}`} onClick={() => only(b.clinic)}>Show only this clinic</Button>}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {!balances.error && balances.data?.meta && balances.data.meta.last_page > 1 ? <Pagination page={balances.data.meta.page} lastPage={balances.data.meta.last_page} total={balances.data.meta.total} onPage={setBalancePage} /> : null}
+        <Results stale={balances.stale}>
+          {!balances.error && !pastEnd && balances.data && balances.data.rows.length === 0 ? <StateMessage state="empty" message={clinic ? 'This clinic owes no commission.' : 'No clinic owes commission.'} /> : null}
+          {!balances.error && balances.data && balances.data.rows.length > 0 ? (
+            <ul className="settings-list">
+              {balances.data.rows.map((b) => (
+                <li key={`${b.clinic.id}-${b.currency}`}>
+                  <span>{b.clinic.name}: <strong>{b.formatted} owed</strong></span>
+                  {clinic ? null : <Button variant="ghost" aria-label={`Show only this clinic: ${b.clinic.name}`} onClick={() => only(b.clinic)}>Show only this clinic</Button>}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Results>
+        {!balances.error && balances.data?.meta && balances.data.meta.last_page > 1 ? <Pagination page={balances.data.meta.page} lastPage={balances.data.meta.last_page} total={balances.data.meta.total} onPage={setBalancePage} busy={balances.stale} /> : null}
       </Card>
 
       <div className="filters">
@@ -164,11 +166,13 @@ function Screen() {
 
       {list.loading && !rows ? <StateMessage state="loading" message="Loading clinic payments" /> : null}
       {list.error ? <StateMessage state="error" message={userMessage(list.error)} onRetry={list.reload} /> : null}
-      {!list.error && !badRange && rows && rows.length === 0 ? <StateMessage state="empty" message={VIEWS[view].empty} /> : null}
-      {!list.error && !badRange ? rows?.map((r) => (
-        <Row key={r.payment?.id ?? r.appointment_id} row={r} view={view} linkVisit={hasRole(account, 'CLINIC_MANAGER')} onVoid={mayVoid && view === 'recorded' ? () => startVoid(r) : undefined} onOnly={clinic ? undefined : () => only(r.clinic)} />
-      )) : null}
-      {!list.error && !badRange && list.data?.meta && rows && (rows.length > 0 || page > 1) ? <Pagination page={list.data.meta.page} lastPage={list.data.meta.last_page} total={list.data.meta.total} onPage={setPage} /> : null}
+      <Results stale={list.stale && rows !== null}>
+        {!list.error && !badRange && rows && rows.length === 0 ? <StateMessage state="empty" message={VIEWS[view].empty} /> : null}
+        {!list.error && !badRange ? rows?.map((r) => (
+          <Row key={r.payment?.id ?? r.appointment_id} row={r} view={view} linkVisit={hasRole(account, 'CLINIC_MANAGER')} onVoid={mayVoid && view === 'recorded' ? () => startVoid(r) : undefined} onOnly={clinic ? undefined : () => only(r.clinic)} />
+        )) : null}
+      </Results>
+      {!list.error && !badRange && list.data?.meta && rows && (rows.length > 0 || page > 1) ? <Pagination page={list.data.meta.page} lastPage={list.data.meta.last_page} total={list.data.meta.total} onPage={setPage} busy={list.stale} /> : null}
 
       <dialog ref={dialog} className="dialog" aria-labelledby="void-title" onCancel={(e) => { e.preventDefault(); if (!busy) closeVoid(); }}>
         {voiding?.payment ? (

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { HMO_TABS, Tabs, useHmoWrite, WriteForm } from '@/components/hmo';
-import { Badge, Card, Notice, PageHeader, Pagination, StateMessage, TextField } from '@/components/ui';
+import { Badge, Card, Notice, PageHeader, Pagination, StateMessage, TextField, Results } from '@/components/ui';
 import { api, fieldError, unwrap } from '@/lib/api';
 import { hmoMessage, IMPORT_STATUS, type ImportBatch } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
@@ -13,7 +13,7 @@ type Meta = { page: number; last_page: number; total: number };
 
 export default function Imports() {
   const [page, setPage] = useState(1);
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const result = await api.GET('/admin/hmos/imports', { params: { query: { page, per_page: 25 } } });
     return { rows: unwrap(result) as ImportBatch[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
   }, [page]);
@@ -25,20 +25,22 @@ export default function Imports() {
       <Upload onStaged={reload} />
       {loading && !data ? <StateMessage state="loading" message="Loading imports" /> : null}
       {error ? <StateMessage state="error" message={hmoMessage(error)} onRetry={reload} /> : null}
-      {!error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No file has been imported yet." /> : null}
-      {!error && data && data.rows.length > 0 ? (
-        <Card title="Imports">
-          <ul className="settings-list">
-            {data.rows.map((b) => (
-              <li key={b.id}>
-                <Link href={`/hmos/imports/${b.id}`}>Published {b.publication_date}</Link>
-                <Badge tone={IMPORT_STATUS[b.status]?.tone}>{IMPORT_STATUS[b.status]?.label ?? b.status}</Badge>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      ) : null}
-      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
+      <Results stale={stale}>
+        {!error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No file has been imported yet." /> : null}
+        {!error && data && data.rows.length > 0 ? (
+          <Card title="Imports">
+            <ul className="settings-list">
+              {data.rows.map((b) => (
+                <li key={b.id}>
+                  <Link href={`/hmos/imports/${b.id}`}>Published {b.publication_date}</Link>
+                  <Badge tone={IMPORT_STATUS[b.status]?.tone}>{IMPORT_STATUS[b.status]?.label ?? b.status}</Badge>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        ) : null}
+      </Results>
+      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

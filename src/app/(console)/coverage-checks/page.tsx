@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useHmoWrite, WriteForm, type Outcome } from '@/components/hmo';
-import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, unwrap } from '@/lib/api';
 import type { ClinicDetail, ClinicSummary } from '@/lib/clinics';
 import { COVERAGE, coverageBody, hmoMessage, type CoverageCheck } from '@/lib/hmos';
@@ -49,7 +49,7 @@ function Queue({ locations, locationId, onLocation }: { locations: ClinicDetail[
   const [status, setStatus] = useState<(typeof FILTERS)[number]>('PENDING');
   const [page, setPage] = useState(1);
   const [outcome, setOutcome] = useState<Outcome>(null);
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const result = await api.GET('/hmos/coverage-checks', { params: { query: { clinic_location_id: locationId, status, page } } });
     return { status, rows: unwrap(result) as CoverageCheck[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
   }, [locationId, status, page]);
@@ -70,15 +70,17 @@ function Queue({ locations, locationId, onLocation }: { locations: ClinicDetail[
       {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
       {loading && !current ? <StateMessage state="loading" message="Loading coverage checks" /> : null}
       {error ? <StateMessage state="error" message={error instanceof ApiError && error.status === 403 ? 'You are not assigned to this location. Choose another location.' : hmoMessage(error)} onRetry={reload} /> : null}
-      {!error && current && current.rows.length === 0 ? <StateMessage state="empty" message="No coverage checks here." /> : null}
-      {!error ? current?.rows.map((c) => (
-        // The time is part of the key: a moved visit gets a fresh, closed form.
-        <Check key={`${c.id}:${c.appointment?.starts_at ?? ''}`} check={c} timezone={timezone} reload={reload}
-          onDone={(text) => { setOutcome({ tone: 'success', text }); reload(); }}
-          onRefused={(text) => { setOutcome({ tone: 'warning', text }); reload(); }} />
-      )) : null}
+      <Results stale={stale && current !== null}>
+        {!error && current && current.rows.length === 0 ? <StateMessage state="empty" message="No coverage checks here." /> : null}
+        {!error ? current?.rows.map((c) => (
+          // The time is part of the key: a moved visit gets a fresh, closed form.
+          <Check key={`${c.id}:${c.appointment?.starts_at ?? ''}`} check={c} timezone={timezone} reload={reload}
+            onDone={(text) => { setOutcome({ tone: 'success', text }); reload(); }}
+            onRefused={(text) => { setOutcome({ tone: 'warning', text }); reload(); }} />
+        )) : null}
+      </Results>
       {!error && current?.meta && (current.rows.length > 0 || page > 1) ? (
-        <Pagination page={current.meta.page} lastPage={Math.ceil(current.meta.total / current.meta.per_page)} total={current.meta.total} onPage={setPage} />
+        <Pagination page={current.meta.page} lastPage={Math.ceil(current.meta.total / current.meta.per_page)} total={current.meta.total} onPage={setPage} busy={stale} />
       ) : null}
     </>
   );

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
-import { Badge, Button, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import { ONBOARDING_LABELS, ONBOARDING_TONES } from '@/lib/doctors';
 import { useLoad } from '@/lib/useLoad';
@@ -15,12 +15,12 @@ export default function DoctorQueue() {
   const [filters, setFilters] = useState<Filters>(draft);
   const [page, setPage] = useState(1);
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const query: Record<string, string | number> = { page, per_page: 25 };
     if (filters.search.trim().length >= 2) query['filter[search]'] = filters.search.trim();
     if (filters.status) query['filter[onboarding_status]'] = filters.status;
     const result = await api.GET('/admin/doctors', { params: { query: query as never } });
-    return { rows: unwrap(result), meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
+    return { rows: unwrap(result), filters, meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
   }, [filters, page]);
 
   const apply = (event: FormEvent) => {
@@ -38,14 +38,14 @@ export default function DoctorQueue() {
           <option value="">Waiting or under review</option>
           {Object.entries(ONBOARDING_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </SelectField>
-        <Button type="submit" variant="secondary">Apply filters</Button>
+        <Button type="submit" variant="secondary" pending={stale && data?.filters !== filters}>Apply filters</Button>
       </form>
 
       {loading && !data ? <StateMessage state="loading" message="Loading applications" /> : null}
       {error ? <StateMessage state="error" message={userMessage(error)} onRetry={reload} /> : null}
-      {data && data.rows.length === 0 ? <StateMessage state="empty" message="No applications match. New submissions appear here." /> : null}
-      {data && data.rows.length > 0 ? (
-        <>
+      <Results stale={stale}>
+        {data && data.rows.length === 0 ? <StateMessage state="empty" message="No applications match. New submissions appear here." /> : null}
+        {data && data.rows.length > 0 ? (
           <div className="table-wrap" role="region" aria-label="Applications table" tabIndex={0}>
             <table className="table">
               <thead>
@@ -70,9 +70,9 @@ export default function DoctorQueue() {
               </tbody>
             </table>
           </div>
-          {data.meta ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
-        </>
-      ) : null}
+        ) : null}
+      </Results>
+      {data?.meta && data.rows.length > 0 ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

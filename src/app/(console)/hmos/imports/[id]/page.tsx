@@ -3,7 +3,7 @@
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { HMO_TABS, Tabs, useHmoWrite, WriteForm, type Outcome } from '@/components/hmo';
-import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage } from '@/components/ui';
+import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, Results } from '@/components/ui';
 import { api, formatDateTime, unwrap } from '@/lib/api';
 import { DECISION, DIFF, hmoMessage, IMPORT_STATUS, REGULATORY, rowErrors, VERIFICATION, type ImportBatch, type ImportRecord } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
@@ -34,6 +34,7 @@ export default function ImportReview() {
   };
   const b = batch.data;
   const data = records.data;
+  const stale = records.stale;
   const open = b?.status === 'IN_REVIEW';
 
   return (
@@ -64,9 +65,11 @@ export default function ImportReview() {
           </div>
           {records.loading && !data ? <StateMessage state="loading" message="Loading rows" /> : null}
           {records.error ? <StateMessage state="error" message={hmoMessage(records.error)} onRetry={records.reload} /> : null}
-          {!records.error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No rows match." /> : null}
-          {!records.error ? data?.rows.map((r) => <Row key={`${r.id}:${r.review_decision}`} batchId={id} record={r} open={open} onRefused={refused} onCheck={reloadAll} />) : null}
-          {!records.error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
+          <Results stale={stale}>
+            {!records.error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No rows match." /> : null}
+            {!records.error ? data?.rows.map((r) => <Row key={`${r.id}:${r.review_decision}`} batchId={id} record={r} open={open} onRefused={refused} onCheck={reloadAll} />) : null}
+          </Results>
+          {!records.error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
         </>
       ) : null}
     </>

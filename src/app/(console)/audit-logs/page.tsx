@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { Button, PageHeader, Pagination, StateMessage, TextField } from '@/components/ui';
+import { Button, PageHeader, Pagination, StateMessage, TextField, Results } from '@/components/ui';
 import { api, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 
@@ -13,11 +13,11 @@ export default function AuditLogs() {
   const [filters, setFilters] = useState<Filters>(EMPTY);
   const [page, setPage] = useState(1);
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const query: Record<string, string | number> = { page, per_page: 50 };
     for (const [k, v] of Object.entries(filters)) if (v.trim()) query[`filter[${k}]`] = v.trim();
     const result = await api.GET('/admin/audit-logs', { params: { query: query as never } });
-    return { rows: unwrap(result) as AuditRow[], meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
+    return { rows: unwrap(result) as AuditRow[], filters, meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
   }, [filters, page]);
 
   const apply = (event: FormEvent) => {
@@ -34,14 +34,14 @@ export default function AuditLogs() {
         <TextField label="Subject ID" value={draft.subject_id} onChange={(e) => setDraft({ ...draft, subject_id: e.target.value })} />
         <TextField label="From" type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} />
         <TextField label="To" type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />
-        <Button type="submit" variant="secondary">Apply filters</Button>
+        <Button type="submit" variant="secondary" pending={stale && data?.filters !== filters}>Apply filters</Button>
       </form>
 
       {loading && !data ? <StateMessage state="loading" message="Loading audit logs" /> : null}
       {error ? <StateMessage state="error" message={userMessage(error)} onRetry={reload} /> : null}
-      {data && data.rows.length === 0 ? <StateMessage state="empty" message="No audit entries match these filters." /> : null}
-      {data && data.rows.length > 0 ? (
-        <>
+      <Results stale={stale}>
+        {data && data.rows.length === 0 ? <StateMessage state="empty" message="No audit entries match these filters." /> : null}
+        {data && data.rows.length > 0 ? (
           <div className="table-wrap" role="region" aria-label="Audit log table" tabIndex={0}>
             <table className="table">
               <thead>
@@ -66,9 +66,9 @@ export default function AuditLogs() {
               </tbody>
             </table>
           </div>
-          {data.meta ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
-        </>
-      ) : null}
+        ) : null}
+      </Results>
+      {data?.meta && data.rows.length > 0 ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

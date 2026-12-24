@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { Card, Notice, PageHeader, StateMessage, TextField, Button } from '@/components/ui';
+import { Card, Notice, PageHeader, StateMessage, TextField, Button, Results } from '@/components/ui';
 import { api, ApiError, unwrap, userMessage } from '@/lib/api';
 import { APPOINTMENT_STATUS, type AppointmentStatus } from '@/lib/appointments';
 import { STATUS as REFUND_STATUS } from '@/lib/refunds';
@@ -19,7 +19,7 @@ export default function Reports() {
   const [applied, setApplied] = useState<Period>(draft);
   const [errors, setErrors] = useState<PeriodErrors>({});
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const result = await api.GET('/admin/reports', { params: { query: { from: applied.from, to: applied.to } } });
     return unwrap(result) as OperationalReport;
   }, [applied.from, applied.to]);
@@ -48,14 +48,14 @@ export default function Reports() {
           label="To" type="date" required value={draft.to} error={errors.to}
           onChange={(e) => setDraft({ ...draft, to: e.target.value })}
         />
-        <Button type="submit" variant="secondary" loading={loading && Boolean(data)}>Show report</Button>
+        <Button type="submit" variant="secondary" pending={loading && Boolean(data)}>Show report</Button>
         <p className="filters__help muted">Both days are included. A report covers at most {MAX_REPORT_DAYS} days.</p>
       </form>
       {errors.form ? <Notice tone="error">{errors.form}</Notice> : null}
 
       {loading && !data ? <StateMessage state="loading" message="Loading report" /> : null}
       {error ? <ErrorState error={error} onRetry={reload} /> : null}
-      {data && !error ? <ReportBody report={data} /> : null}
+      <Results stale={stale}>{data && !error ? <ReportBody report={data} /> : null}</Results>
     </>
   );
 }

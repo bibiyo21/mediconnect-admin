@@ -298,7 +298,10 @@ function Staff({ clinic, onDone }: { clinic: ClinicDetail; onDone: Done }) {
   return (
     <Card title="Staff">
       {error && !fieldError(error, 'email') ? <Notice tone="error">{userMessage(error)}</Notice> : null}
-      {clinic.members.length === 0 ? <p className="muted">No staff yet.</p> : (
+      {clinic.members.length === 0 ? (
+        // The server sends an empty list to those who may not see it.
+        <p className="muted">{clinic.abilities.manage_staff ? 'No staff yet.' : 'The staff list is shown to clinic managers only.'}</p>
+      ) : (
         <ul className="settings-list">
           {clinic.members.map((m) => (
             <li key={m.id}>

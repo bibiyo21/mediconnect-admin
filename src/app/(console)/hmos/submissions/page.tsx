@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { EMPTY_ORGANIZATION, HMO_TABS, HmoPicker, organizationBody, OrganizationInputs, Tabs, useHmoWrite, WriteForm, type Outcome } from '@/components/hmo';
-import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, fieldError, formatDateTime, unwrap } from '@/lib/api';
 import { hmoMessage, orNull, SUBMISSION_STATUS, type Candidate, type Submission } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
@@ -14,7 +14,7 @@ export default function Submissions() {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [outcome, setOutcome] = useState<Outcome>(null);
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const result = await api.GET('/admin/hmos/submissions', { params: { query: { page, per_page: 25, ...(status ? { status: status as 'REJECTED' } : {}) } } });
     return { rows: unwrap(result) as Submission[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
   }, [status, page]);
@@ -36,9 +36,11 @@ export default function Submissions() {
       </div>
       {loading && !data ? <StateMessage state="loading" message="Loading submissions" /> : null}
       {error ? <StateMessage state="error" message={hmoMessage(error)} onRetry={reload} /> : null}
-      {!error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No submissions here." /> : null}
-      {!error ? data?.rows.map((s) => <SubmissionCard key={s.id} submission={s} reload={refused} onDone={(text) => { setOutcome({ tone: 'success', text }); reload(); }} />) : null}
-      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
+      <Results stale={stale}>
+        {!error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No submissions here." /> : null}
+        {!error ? data?.rows.map((s) => <SubmissionCard key={s.id} submission={s} reload={refused} onDone={(text) => { setOutcome({ tone: 'success', text }); reload(); }} />) : null}
+      </Results>
+      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

@@ -4,7 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { RefundRequests, useRefundActions, type RefundActionsApi } from '@/components/refund-actions';
 import { useStepUp } from '@/components/StepUp';
-import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, newIdempotencyKey, prepareWrites, StepUpCancelled, unwrap, userMessage } from '@/lib/api';
 import {
   CANCELLED_BY, CANCEL_REASONS, ELIGIBILITY, STATUS,
@@ -53,7 +53,7 @@ function Refunds() {
   const dialog = useRef<HTMLDialogElement>(null);
   const outcomeBox = useRef<HTMLDivElement>(null);
 
-  const { data, error: loadError, loading, reload } = useLoad(async () => {
+  const { data, error: loadError, loading, stale, reload } = useLoad(async () => {
     const filter = view === 'needs_review' ? { needs_review: ON } : view === 'outside_books' ? { outside_books: ON } : { status: view };
     const result = await api.GET('/admin/refunds', { params: { query: { ...filter, page, per_page: 25 } } });
     const rows = unwrap(result);
@@ -200,13 +200,15 @@ function Refunds() {
 
       {loading && !data ? <StateMessage state="loading" message="Loading refunds" /> : null}
       {loadError ? <StateMessage state="error" message={userMessage(loadError)} onRetry={reload} /> : null}
-      {!loadError && data && rows.length === 0 ? <StateMessage state="empty" message={view === 'needs_review' || view === 'outside_books' ? EMPTY_TEXT[view] : `No refunds with the status "${STATUS[view].label}".`} /> : null}
-      {!loadError ? rows.map((r) => (
-        <div key={r.id} id={`refund-${r.id}`} tabIndex={-1}>
-          <RefundCard refund={r} pending={pending[r.id]} onDecide={start} actions={actions} />
-        </div>
-      )) : null}
-      {!loadError && data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
+      <Results stale={stale}>
+        {!loadError && data && rows.length === 0 ? <StateMessage state="empty" message={view === 'needs_review' || view === 'outside_books' ? EMPTY_TEXT[view] : `No refunds with the status "${STATUS[view].label}".`} /> : null}
+        {!loadError ? rows.map((r) => (
+          <div key={r.id} id={`refund-${r.id}`} tabIndex={-1}>
+            <RefundCard refund={r} pending={pending[r.id]} onDecide={start} actions={actions} />
+          </div>
+        )) : null}
+      </Results>
+      {!loadError && data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
 
       <dialog ref={dialog} className="dialog" aria-labelledby="decide-title" onCancel={(e) => { e.preventDefault(); if (!busy) setOpen(null); }}>
         {open ? (
@@ -299,7 +301,8 @@ function RefundCard({ refund, pending, onDecide, actions }: { refund: Refund; pe
       ) : refund.status === 'FAILED' && !refund.handled_outside_at ? (
         <Notice tone="error">
           The payment provider refused this refund. No money has been returned.{' '}
-          {refund.available_actions.length > 0 ? 'Two Finance people can send it again, or record a return made another way.' : 'Follow it up with the provider.'}
+          {refund.available_actions.includes('RESEND') ? 'Two Finance people can send it again, or record a return made another way.'
+            : refund.available_actions.includes('MANUAL_RETURN') ? 'It cannot be sent again. Two Finance people can record a return made another way.' : 'Follow it up with the provider.'}
           {why && refund.review_reason !== 'REFUSED' ? ` ${why.text}` : ''}
         </Notice>
       ) : kept ? (

@@ -71,9 +71,10 @@ describe('review and handled outside (D-10g)', () => {
 
 describe('review 6P-9, client findings', () => {
   const peso = { amount: 50_000, currency: 'PHP' };
+  const idle = { status: 'CLOSED' as const, available_actions: [], actions: [] };
 
   const twice = (returns_on_their_way: number | undefined, outside_books: typeof peso | null = peso) =>
-    reviewOf({ review_reason: 'RETURNED_TWICE', outside_books, provider_reported: null, returns_on_their_way } as unknown as Refund)!.text;
+    reviewOf({ review_reason: 'RETURNED_TWICE', outside_books, provider_reported: null, returns_on_their_way, status: 'SUCCEEDED', available_actions: ['HANDLED_OUTSIDE'], actions: [] } as unknown as Refund)!.text;
 
   it('M-3 (6P-10): settle only when nothing is on its way; a missing count also waits', () => {
     for (const text of [twice(1), twice(2), twice(1, null), twice(undefined)]) {
@@ -86,7 +87,7 @@ describe('review 6P-9, client findings', () => {
 
   it('m-3 (6P-10): a handled entry the provider no longer names is not "reported money again"', () => {
     const text = (provider_reported: typeof peso | null) =>
-      reviewOf({ review_reason: 'REPORTED_AFTER_HANDLED', provider_reported, returns_on_their_way: 0 })!.text;
+      reviewOf({ review_reason: 'REPORTED_AFTER_HANDLED', provider_reported, returns_on_their_way: 0, ...idle })!.text;
     expect(text(null)).toBe('The provider no longer names an amount for an entry already handled outside MediConnect. Check with the provider.');
     expect(text(peso)).toContain('reported money again');
   });
@@ -96,7 +97,7 @@ describe('review 6P-9, client findings', () => {
   });
 
   it('words a later named amount and a changed amount', () => {
-    expect(reviewOf({ review_reason: 'REPORTED_AFTER_CLOSE', provider_reported: peso, returns_on_their_way: 0 })!.text).toBe('The provider named an amount after this entry was closed.');
+    expect(reviewOf({ review_reason: 'REPORTED_AFTER_CLOSE', provider_reported: peso, returns_on_their_way: 0, ...idle })!.text).toBe('The provider named an amount after this entry was closed.');
     expect(ACTION_REFUSALS.amount_changed).toContain('or it names none any more. Reject this request and ask again');
   });
 
@@ -109,5 +110,22 @@ describe('review 6P-9, client findings', () => {
 
   it('n-6: a closed entry with a later amount is not "no money"', () => {
     expect(statusOf({ status: 'CLOSED', handled_outside_at: null, provider_reported: peso }).label).toBe('Closed, amount named later');
+  });
+});
+
+describe('review 6P-11 n-5: "settle the rest" for someone connected to the money', () => {
+  const OTHER = 'Someone else must do this: you are connected to the cancellation, the appointment or the money.';
+  const text = (over: Partial<Refund>) =>
+    reviewOf({ review_reason: 'RETURNED_TWICE', provider_reported: null, returns_on_their_way: 0, status: 'SUCCEEDED', available_actions: [], actions: [], ...over })!.text;
+
+  it('says who must do it when the server offers no way and no request waits', () => {
+    expect(text({})).toContain(`record that here. ${OTHER}`);
+  });
+
+  it('says nothing about it when something else explains the missing button', () => {
+    expect(text({ available_actions: ['HANDLED_OUTSIDE'] })).not.toContain(OTHER);
+    expect(text({ actions: [{ status: 'PENDING' }] as Refund['actions'] })).not.toContain(OTHER);
+    expect(text({ returns_on_their_way: 1 })).not.toContain(OTHER);
+    expect(text({ status: 'FAILED' })).not.toContain(OTHER);
   });
 });

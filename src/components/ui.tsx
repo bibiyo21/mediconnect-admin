@@ -4,16 +4,22 @@
  * Console primitives (docs/design-system.md §8), styled with the shared tokens
  * in globals.css. Reuse these; do not create per-page variants.
  */
-import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost';
 
-export function Button({ variant = 'primary', loading = false, children, disabled, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean }) {
+/**
+ * `loading` disables the button. `pending` shows the same spinner and ignores presses but keeps the button
+ * focusable, for a control the keyboard user is still on (paging, "Apply filters").
+ */
+export function Button({ variant = 'primary', loading = false, pending = false, children, disabled, onClick, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean; pending?: boolean }) {
   const inactive = disabled || loading;
+  const busy = loading || pending;
   return (
-    <button {...rest} className={`btn btn--${variant}`} disabled={inactive} aria-disabled={inactive || undefined} aria-busy={loading || undefined}>
-      {loading ? <span className="spinner" aria-hidden /> : null}
-      <span className={loading ? 'btn__label--loading' : undefined}>{children}</span>
+    <button {...rest} className={`btn btn--${variant}`} disabled={inactive} aria-disabled={inactive || pending || undefined} aria-busy={busy || undefined}
+      onClick={pending ? (event) => event.preventDefault() : onClick}>
+      {busy ? <span className="spinner" aria-hidden /> : null}
+      <span className={busy ? 'btn__label--loading' : undefined}>{children}</span>
     </button>
   );
 }
@@ -74,15 +80,34 @@ export function Card({ title, children }: { title?: string; children: ReactNode 
   );
 }
 
-export function Pagination({ page, lastPage, total, onPage }: { page: number; lastPage: number; total: number; onPage: (page: number) => void }) {
+/** `busy`: the next rows are loading (`useLoad`'s `stale`). The pressed button shows it. */
+export function Pagination({ page, lastPage, total, onPage, busy = false }: { page: number; lastPage: number; total: number; onPage: (page: number) => void; busy?: boolean }) {
+  const [pressed, setPressed] = useState<-1 | 1 | null>(null);
+  if (!busy && pressed !== null) setPressed(null);
+  const button = (step: -1 | 1, atEnd: boolean, label: string) => (
+    <Button variant="secondary" pending={busy && pressed === step} disabled={busy ? pressed !== step : atEnd} onClick={() => { setPressed(step); onPage(page + step); }}>{label}</Button>
+  );
   return (
     <nav className="pagination" aria-label="Pagination">
       <span className="muted">{total} total · page {page} of {Math.max(lastPage, 1)}</span>
       <div className="pagination__buttons">
-        <Button variant="secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</Button>
-        <Button variant="secondary" disabled={page >= lastPage} onClick={() => onPage(page + 1)}>Next</Button>
+        {button(-1, page <= 1, 'Previous')}
+        {button(1, page >= lastPage, 'Next')}
       </div>
     </nav>
+  );
+}
+
+/**
+ * The rows of a filtered or paged list. While the next ones load (`useLoad`'s `stale`), the old ones stay
+ * visible but cannot be used: `inert` blocks pointer and keyboard. Keep the filters and `Pagination` outside.
+ */
+export function Results({ stale, children }: { stale: boolean; children: ReactNode }) {
+  return (
+    <div className="results">
+      <div className="results__status muted" role="status">{stale ? <><span className="spinner" aria-hidden /> Updating the list. These results are from before your change.</> : null}</div>
+      <div className="results__body" inert={stale} aria-busy={stale || undefined}>{children}</div>
+    </div>
   );
 }
 

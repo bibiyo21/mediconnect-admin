@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { HMO_TABS, MergeForm, Tabs, useHmoWrite, WriteForm, type Outcome } from '@/components/hmo';
-import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, unwrap } from '@/lib/api';
 import { hmoMessage, orNull, VERIFICATION, type Duplicate, type Ref } from '@/lib/hmos';
 import { useLoad } from '@/lib/useLoad';
@@ -15,7 +15,7 @@ export default function Duplicates() {
   const [status, setStatus] = useState('OPEN');
   const [page, setPage] = useState(1);
   const [outcome, setOutcome] = useState<Outcome>(null);
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const result = await api.GET('/admin/hmos/duplicates', { params: { query: { page, per_page: 25, status: status as 'OPEN' } } });
     return { rows: unwrap(result) as Duplicate[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
   }, [status, page]);
@@ -36,9 +36,11 @@ export default function Duplicates() {
       </div>
       {loading && !data ? <StateMessage state="loading" message="Loading pairs" /> : null}
       {error ? <StateMessage state="error" message={hmoMessage(error)} onRetry={reload} /> : null}
-      {!error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No pairs here." /> : null}
-      {!error ? data?.rows.map((d) => <PairCard key={d.id} pair={d} reload={refused} onDone={(text) => { setOutcome({ tone: 'success', text }); reload(); }} />) : null}
-      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
+      <Results stale={stale}>
+        {!error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No pairs here." /> : null}
+        {!error ? data?.rows.map((d) => <PairCard key={d.id} pair={d} reload={refused} onDone={(text) => { setOutcome({ tone: 'success', text }); reload(); }} />) : null}
+      </Results>
+      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

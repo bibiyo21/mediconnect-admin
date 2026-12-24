@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { Badge, Button, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, ApiError, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import { STATUS, UUID, money, short, type PayoutStatus } from '@/lib/payouts';
 import { useLoad } from '@/lib/useLoad';
@@ -17,10 +17,10 @@ export default function Payouts() {
   const [doctorError, setDoctorError] = useState<string | undefined>();
   const [page, setPage] = useState(1);
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, stale, reload } = useLoad(async () => {
     const query = { page, per_page: 25, ...(status ? { status } : {}), ...(doctorFilter ? { doctor_profile_id: doctorFilter } : {}) };
     const result = await api.GET('/admin/payouts', { params: { query } });
-    return { rows: unwrap(result), meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
+    return { rows: unwrap(result), doctorFilter, meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
   }, [status, doctorFilter, page]);
 
   const check = (): string | null => {
@@ -68,43 +68,45 @@ export default function Payouts() {
           hint="Filter by one doctor, or open that doctor's payout account to set it up or start a payout."
           onChange={(e) => setDoctor(e.target.value)}
         />
-        <Button type="submit" variant="secondary">Filter payouts</Button>
+        <Button type="submit" variant="secondary" pending={stale && data?.doctorFilter !== doctorFilter}>Filter payouts</Button>
         <Button type="button" variant="secondary" onClick={open}>Open payout account</Button>
       </form>
 
       {loading && !data ? <StateMessage state="loading" message="Loading payouts" /> : null}
       {forbidden ? <Notice tone="error">You do not have permission to see payouts.</Notice> : null}
       {error && !forbidden ? <StateMessage state="error" message={userMessage(error)} onRetry={reload} /> : null}
-      {!error && data && rows.length === 0 ? <StateMessage state="empty" message="No payouts match these filters." /> : null}
-      {!error && rows.length > 0 ? (
-        <div className="table-wrap" role="region" aria-label="Payouts table" tabIndex={0}>
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">Payout</th>
-                <th scope="col">Doctor</th>
-                <th scope="col">Amount</th>
-                <th scope="col">Status</th>
-                <th scope="col">Created</th>
-                <th scope="col">Account</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((p) => (
-                <tr key={p.id}>
-                  <td><Link href={`/payouts/${p.id}`}>{`Payout ${short(p.id)}`}</Link></td>
-                  <td>{p.doctor_name ?? 'Doctor'} <Link href={`/payouts/doctors/${p.doctor_profile_id}`} aria-label={`Payout account of ${p.doctor_name ?? 'doctor'} (${short(p.doctor_profile_id)})`}>account</Link></td>
-                  <td className="nowrap">{money(p.amount)}</td>
-                  <td><Badge tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Badge></td>
-                  <td>{formatDateTime(p.created_at)}</td>
-                  <td>{p.account ? <>{p.account.masked_number}{p.account.verification_status === 'VERIFIED' ? '' : ' (not verified)'}</> : '—'}</td>
+      <Results stale={stale}>
+        {!error && data && rows.length === 0 ? <StateMessage state="empty" message="No payouts match these filters." /> : null}
+        {!error && rows.length > 0 ? (
+          <div className="table-wrap" role="region" aria-label="Payouts table" tabIndex={0}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Payout</th>
+                  <th scope="col">Doctor</th>
+                  <th scope="col">Amount</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Account</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {!error && data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
+              </thead>
+              <tbody>
+                {rows.map((p) => (
+                  <tr key={p.id}>
+                    <td><Link href={`/payouts/${p.id}`}>{`Payout ${short(p.id)}`}</Link></td>
+                    <td>{p.doctor_name ?? 'Doctor'} <Link href={`/payouts/doctors/${p.doctor_profile_id}`} aria-label={`Payout account of ${p.doctor_name ?? 'doctor'} (${short(p.doctor_profile_id)})`}>account</Link></td>
+                    <td className="nowrap">{money(p.amount)}</td>
+                    <td><Badge tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Badge></td>
+                    <td>{formatDateTime(p.created_at)}</td>
+                    <td>{p.account ? <>{p.account.masked_number}{p.account.verification_status === 'VERIFIED' ? '' : ' (not verified)'}</> : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </Results>
+      {!error && data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
     </>
   );
 }

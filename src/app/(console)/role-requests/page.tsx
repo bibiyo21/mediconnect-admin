@@ -7,7 +7,7 @@
 import type { components } from '@mediconnect/api-client';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField } from '@/components/ui';
+import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, StepUpCancelled, unwrap, userMessage } from '@/lib/api';
 import { hasRole, useSession } from '@/lib/session';
 import { useGuardedWrite } from '@/lib/useGuardedWrite';
@@ -53,7 +53,7 @@ function Requests() {
   const dialog = useRef<HTMLDialogElement>(null);
   const outcomeBox = useRef<HTMLDivElement>(null);
 
-  const { data, error: loadError, loading, reload } = useLoad(async () => {
+  const { data, error: loadError, loading, stale, reload } = useLoad(async () => {
     const result = await api.GET('/admin/role-grant-requests', { params: { query: { status, page, per_page: 25 } } });
     return { rows: unwrap(result) as Request[], meta: (result.data as { meta?: { page: number; last_page: number; total: number } } | undefined)?.meta };
   }, [status, page]);
@@ -129,29 +129,31 @@ function Requests() {
       </div>
       {loading && !data ? <StateMessage state="loading" message="Loading requests" /> : null}
       {loadError ? <StateMessage state="error" message={userMessage(loadError)} onRetry={reload} /> : null}
-      {!loadError && data && rows.length === 0 ? <StateMessage state="empty" message={`No requests with the status "${STATUS[status].label}".`} /> : null}
-      {!loadError ? rows.map((r) => (
-        <Card key={r.id} title={what(r)}>
-          <p><Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge></p>
-          <dl className="details">
-            <dt>Account</dt><dd><Link href={`/users/${r.target.id}`}>{r.target.email}</Link></dd>
-            <dt>Asked by</dt><dd>{r.requested_by.email}, {formatDateTime(r.created_at)}</dd>
-            <dt>Reason</dt><dd>{r.request_reason}</dd>
-            {r.status === 'PENDING' ? (<><dt>Expires</dt><dd>{formatDateTime(r.expires_at)}</dd></>) : null}
-            {r.decided_at ? (<><dt>Decided</dt><dd>{formatDateTime(r.decided_at)}{r.decision_reason ? `: ${r.decision_reason}` : ''}</dd></>) : null}
-          </dl>
-          {r.status === 'PENDING' && r.target_mfa_reset_at ? <Notice tone="warning">{resetOn(r.target_mfa_reset_at)}</Notice> : null}
-          {r.can_approve || r.can_reject || r.can_cancel ? (
-            <div className="actions">
-              {r.can_approve ? <Button onClick={() => start(r, 'approve')}>{WORDS.approve.button}</Button> : null}
-              {r.can_reject ? <Button variant="danger" onClick={() => start(r, 'reject')}>{WORDS.reject.button}</Button> : null}
-              {r.can_cancel ? <Button variant="secondary" onClick={() => start(r, 'cancel')}>{WORDS.cancel.button}</Button> : null}
-            </div>
-          ) : null}
-          {r.status === 'PENDING' && !r.can_approve ? <p className="muted small">A different Super Admin, not the account itself, has to approve this.</p> : null}
-        </Card>
-      )) : null}
-      {!loadError && data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} /> : null}
+      <Results stale={stale}>
+        {!loadError && data && rows.length === 0 ? <StateMessage state="empty" message={`No requests with the status "${STATUS[status].label}".`} /> : null}
+        {!loadError ? rows.map((r) => (
+          <Card key={r.id} title={what(r)}>
+            <p><Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge></p>
+            <dl className="details">
+              <dt>Account</dt><dd><Link href={`/users/${r.target.id}`}>{r.target.email}</Link></dd>
+              <dt>Asked by</dt><dd>{r.requested_by.email}, {formatDateTime(r.created_at)}</dd>
+              <dt>Reason</dt><dd>{r.request_reason}</dd>
+              {r.status === 'PENDING' ? (<><dt>Expires</dt><dd>{formatDateTime(r.expires_at)}</dd></>) : null}
+              {r.decided_at ? (<><dt>Decided</dt><dd>{formatDateTime(r.decided_at)}{r.decision_reason ? `: ${r.decision_reason}` : ''}</dd></>) : null}
+            </dl>
+            {r.status === 'PENDING' && r.target_mfa_reset_at ? <Notice tone="warning">{resetOn(r.target_mfa_reset_at)}</Notice> : null}
+            {r.can_approve || r.can_reject || r.can_cancel ? (
+              <div className="actions">
+                {r.can_approve ? <Button onClick={() => start(r, 'approve')}>{WORDS.approve.button}</Button> : null}
+                {r.can_reject ? <Button variant="danger" onClick={() => start(r, 'reject')}>{WORDS.reject.button}</Button> : null}
+                {r.can_cancel ? <Button variant="secondary" onClick={() => start(r, 'cancel')}>{WORDS.cancel.button}</Button> : null}
+              </div>
+            ) : null}
+            {r.status === 'PENDING' && !r.can_approve ? <p className="muted small">A different Super Admin, not the account itself, has to approve this.</p> : null}
+          </Card>
+        )) : null}
+      </Results>
+      {!loadError && data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
 
       <dialog ref={dialog} className="dialog" aria-labelledby="decide-title" onCancel={(e) => { e.preventDefault(); if (!write.busy) close(); }}>
         {open ? (
