@@ -1,0 +1,154 @@
+import { expect, test, type Page } from '@playwright/test';
+import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+
+/** Clinic member invitations (HAG-125): the clinic invites, sees what is waiting, and withdraws. Synthetic data only. */
+const CLINIC = '/clinics/01a1ec01-0000-7000-8000-00000000c001';
+const LIST = /\/api\/v1\/clinics\/[^/]+\/member-invitations(\?.*)?$/;
+const ONE = /\/api\/v1\/clinics\/[^/]+\/member-invitations\/[^/?]+$/;
+const LONG = 'a.very.long.address.without.any.break.point.for.the.narrow.screen@subdomain.example.test';
+
+const body = (status: number, data: object) => ({ status, contentType: 'application/json', body: JSON.stringify(data) });
+const answer = (data: unknown, meta: object) => body(200, { success: true, data, meta, message: null });
+const refuse = (status: number, code: string, message: string) => body(status, { success: false, message, errors: {}, code, request_id: null });
+const waiting = (contact: string, over: object = {}) => ({ id: 'inv9', contact, member_role: 'CLINIC_MANAGER', clinic_location_id: '01a1ec01-0000-7000-8000-00000000l001', status: 'WAITING', invited_at: '2026-11-18T02:00:00Z', expires_at: '2026-12-02T02:00:00Z', ...over });
+const one = { page: 1, per_page: 25, total: 1, last_page: 1 };
+
+async function open(page: Page) {
+  await page.goto(CLINIC);
+  const staff = page.getByRole('region', { name: 'Staff', exact: true });
+  await expect(staff.getByRole('heading', { name: 'Waiting' })).toBeVisible({ timeout: 60_000 });
+  return staff;
+}
+
+async function invite(page: Page, email: string) {
+  await page.getByLabel('Their email address').fill(email);
+  await page.getByRole('button', { name: 'Invite staff member' }).click();
+}
+
+test('the waiting list shows the contact, role, location and dates, and fits the screen with axe', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  await page.route(LIST, (r) => r.fulfill(answer([waiting(LONG), waiting('+639171234567', { id: 'inv8', member_role: 'CLINIC_STAFF', clinic_location_id: null })], { ...one, total: 2 })));
+  const staff = await open(page);
+  const rows = staff.getByRole('list', { name: 'Waiting invitations' }).getByRole('listitem');
+  await expect(rows.first()).toContainText(LONG);
+  await expect(rows.first()).toContainText('Manager');
+  await expect(rows.first()).toContainText('Makati branch');
+  await expect(rows.first()).toContainText('Sent Nov 18, 2026');
+  await expect(rows.first()).toContainText('Ends Dec 2, 2026');
+  await expect(rows.nth(1)).toContainText('Every location');
+  // Nothing may hint at an account or a refusal.
+  await expect(staff).not.toContainText(/account|declin|not registered|signed up/i);
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+});
+
+test('no invitations, then a failed list that can be tried again', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  let fail = true;
+  await page.route(LIST, (r) => (fail ? r.fulfill(refuse(500, 'SERVER_ERROR', 'Server Error')) : r.fulfill(answer([], { ...one, total: 0 }))));
+  const staff = await open(page);
+  await expect(staff.getByText('Something went wrong on our side. Please try again.')).toBeVisible();
+  fail = false;
+  await staff.getByRole('button', { name: 'Try again' }).click();
+  await expect(staff.getByText('No invitations are waiting.')).toBeVisible();
+});
+
+test('the 26th waiting invitation can be reached', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  await page.route(LIST, (r) => {
+    const at = Number(new URL(r.request().url()).searchParams.get('page') ?? 1);
+    return r.fulfill(answer([waiting(`page${at}@example.test`, { id: `p${at}` })], { page: at, per_page: 25, total: 26, last_page: 2 }));
+  });
+  const staff = await open(page);
+  await staff.getByRole('button', { name: 'Next' }).click();
+  await expect(staff.getByText('page2@example.test')).toBeVisible();
+});
+
+test('already a member and already invited are said at the field, and nothing is called sent', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  const staff = await open(page);
+  const field = staff.getByLabel('Their email address');
+  await invite(page, 'clinic.staff@example.test');
+  await expect(staff.getByText('This person is already a member here.')).toBeVisible();
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await invite(page, 'eva.cruz@example.test');
+  await expect(staff.getByText('You have already invited this address here.')).toBeVisible();
+  await expect(staff.getByText('Invitation sent.', { exact: false })).toHaveCount(0);
+  await expect(field).toHaveValue('eva.cruz@example.test');
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+});
+
+test('withdrawing asks first, sends once, and keeps the address out of the notice', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  const sent: string[] = [];
+  page.on('request', (r) => { if (r.method() === 'DELETE') sent.push(r.url()); });
+  const staff = await open(page);
+  const start = staff.getByRole('button', { name: 'Withdraw the invitation to eva.cruz@example.test' });
+  await start.click();
+  const dialog = page.getByRole('dialog', { name: 'Withdraw this invitation?' });
+  await expect(dialog).toContainText('eva.cruz@example.test');
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(sent).toEqual([]);
+  await start.press('Enter');
+  await dialog.getByRole('button', { name: 'Withdraw invitation' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(staff.getByText('Invitation withdrawn.')).toBeVisible();
+  await expect(staff.getByText('No invitations are waiting.')).toBeVisible();
+  await expect(staff).not.toContainText('eva.cruz@example.test');
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatch(/member-invitations\/inv1$/);
+});
+
+test('an invitation that is no longer open is explained and both lists are read again', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  let gone = false;
+  await page.route(ONE, (r) => { gone = true; return r.fulfill(refuse(409, 'INVALID_STATE_TRANSITION', 'This invitation is no longer open.')); });
+  await page.route(LIST, (r) => r.fulfill(answer(gone ? [] : [waiting('eva.cruz@example.test')], { ...one, total: gone ? 0 : 1 })));
+  const staff = await open(page);
+  await staff.getByRole('button', { name: /^Withdraw the invitation/ }).click();
+  const reread = page.waitForRequest((r) => r.url().endsWith('/management'));
+  await page.getByRole('dialog').getByRole('button', { name: 'Withdraw invitation' }).click();
+  await reread;
+  await expect(staff.getByText('This invitation is no longer open.')).toBeVisible();
+  await expect(staff.getByText('No invitations are waiting.')).toBeVisible();
+  await expect(staff.getByText('Invitation withdrawn.')).toHaveCount(0);
+});
+
+test('a lost answer claims nothing and reads the waiting list again', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/members$/, (r) => r.abort());
+  await page.route(ONE, (r) => r.abort());
+  const staff = await open(page);
+  let reread = page.waitForRequest((r) => LIST.test(r.url()) && r.method() === 'GET');
+  await invite(page, 'dan.lim@example.test');
+  await reread;
+  await expect(staff.getByText('We do not know if the invitation was sent. Check the Waiting list before inviting again.')).toBeVisible();
+  await expect(staff.getByText('Invitation sent.', { exact: false })).toHaveCount(0);
+
+  await staff.getByRole('button', { name: /^Withdraw the invitation/ }).click();
+  reread = page.waitForRequest((r) => LIST.test(r.url()) && r.method() === 'GET');
+  await page.getByRole('dialog').getByRole('button', { name: 'Withdraw invitation' }).click();
+  await reread;
+  await expect(staff.getByText('We do not know if the invitation was withdrawn. Check the Waiting list before trying again.')).toBeVisible();
+  await expect(staff.getByText('Invitation withdrawn.')).toHaveCount(0);
+});
+
+test('the invite button shows pending and sends once', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let posts = 0;
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/members$/, async (r) => { posts += 1; await held; await r.fallback(); });
+  const staff = await open(page);
+  await invite(page, 'dan.lim@example.test');
+  const button = staff.getByRole('button', { name: 'Invite staff member' });
+  await expect(button).toHaveAttribute('aria-busy', 'true');
+  await expect(button).toBeDisabled();
+  await expect(staff.getByText('Invitation sent.', { exact: false })).toHaveCount(0);
+  release();
+  await expect(staff.getByText('Invitation sent.', { exact: false })).toBeVisible();
+  expect(posts).toBe(1);
+});

@@ -137,7 +137,7 @@ test('an ADMIN has no Specialties entry in the navigation', async ({ page }) => 
   await expect(page.getByRole('link', { name: 'Specialties' })).toHaveCount(0);
 });
 
-test('a clinic manager lands on their clinics, edits weekly hours and adds staff', async ({ page }) => {
+test('a clinic manager lands on their clinics, edits weekly hours and invites staff', async ({ page }) => {
   await mockApi(page, { roles: ['CLINIC_MANAGER'] });
   await page.goto('/');
   await expect(page).toHaveURL(/\/clinics$/, { timeout: 60_000 });
@@ -161,13 +161,15 @@ test('a clinic manager lands on their clinics, edits weekly hours and adds staff
   ]);
   await expect(page.getByText('Hours saved for Makati branch.')).toBeVisible();
 
-  await page.getByLabel('Email of their MediConnect account').fill('nobody@example.test');
-  await page.getByRole('button', { name: 'Add staff member' }).click();
-  await expect(page.getByText(/No active MediConnect account uses this address/)).toBeVisible();
-  await page.getByLabel('Email of their MediConnect account').fill('dan.lim@example.test');
-  await page.getByLabel('Role', { exact: true }).selectOption('CLINIC_MANAGER');
-  await page.getByRole('button', { name: 'Add staff member' }).click();
-  await expect(page.getByText('Dan Lim')).toBeVisible();
+  const staff = page.getByRole('region', { name: 'Staff', exact: true });
+  await staff.getByLabel('Their email address').fill('dan.lim@example.test');
+  await staff.getByLabel('Role', { exact: true }).selectOption('CLINIC_MANAGER');
+  const post = page.waitForRequest((r) => r.url().endsWith('/members') && r.method() === 'POST');
+  await staff.getByRole('button', { name: 'Invite staff member' }).click();
+  expect((await post).postDataJSON()).toEqual({ email: 'dan.lim@example.test', member_role: 'CLINIC_MANAGER' });
+  await expect(staff.getByText('Invitation sent.', { exact: false })).toBeVisible();
+  await expect(staff.getByRole('list', { name: 'Waiting invitations' }).getByText('dan.lim@example.test')).toBeVisible();
+  await expect(staff.getByRole('list', { name: 'Staff members' }).getByRole('listitem')).toHaveCount(1);
 });
 
 test('a clinic manager sees doctor schedules and records time off without cancelling bookings', async ({ page }) => {
@@ -193,7 +195,8 @@ test('clinic staff see the clinic read-only', async ({ page }) => {
   await page.goto('/clinics/01a1ec01-0000-7000-8000-00000000c001');
   await expect(page.getByText('You can view this clinic. Changes are made by its managers.')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: /Edit hours/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add staff member' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Invite staff member' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Waiting' })).toHaveCount(0);
 });
 
 test('an ADMIN adds a clinic with its organization and first location', async ({ page }) => {

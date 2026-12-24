@@ -255,11 +255,23 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     clinic = { ...clinic, locations: [{ ...clinic.locations[0], operating_hours: body.hours }] };
     return r.fulfill(ok(clinic));
   });
+  // Member invitations (HAG-125): adding only invites, so the member list does not change. The answers never depend on whether an account exists.
+  let invitations = [{ id: 'inv1', contact: 'eva.cruz@example.test', member_role: 'CLINIC_STAFF', clinic_location_id: null as string | null, status: 'WAITING', invited_at: '2026-11-18T02:00:00Z', expires_at: '2026-12-02T02:00:00Z' }];
   await page.route(/\/api\/v1\/clinics\/[^/]+\/members$/, (r) => {
     const body = r.request().postDataJSON() as { email: string; member_role: string };
-    if (body.email === 'nobody@example.test') return r.fulfill(fail(422, 'VALIDATION_FAILED', 'Validation failed', { email: ['No active MediConnect account uses this address. Ask the person to create an account first.'] }));
-    clinic = { ...clinic, members: [...clinic.members, { id: 'm2', user_id: 'u2', name: 'Dan Lim', email: body.email, mobile_masked: null, member_role: body.member_role, clinic_location_id: null, joined_at: '2026-11-19T02:00:00Z' }] };
+    const refuse = (message: string) => r.fulfill(fail(422, 'VALIDATION_FAILED', 'Validation failed', { email: [message] }));
+    if (clinic.members.some((m) => m.email === body.email)) return refuse('This person is already a member here.');
+    if (invitations.some((i) => i.contact === body.email)) return refuse('You have already invited this address here.');
+    invitations = [{ id: `inv${invitations.length + 1}`, contact: body.email, member_role: body.member_role, clinic_location_id: null, status: 'WAITING', invited_at: '2026-11-19T02:00:00Z', expires_at: '2026-12-03T02:00:00Z' }, ...invitations];
     return r.fulfill(json(201, { success: true, data: clinic, meta: {}, message: null }));
+  });
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/member-invitations(\?.*)?$/, (r) => r.fulfill(ok(invitations, { page: 1, per_page: 25, total: invitations.length, last_page: 1 })));
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/member-invitations\/[^/?]+$/, (r) => {
+    const id = r.request().url().split('/').pop();
+    const found = invitations.find((i) => i.id === id);
+    if (!found) return r.fulfill(fail(409, 'INVALID_STATE_TRANSITION', 'This invitation is no longer open.'));
+    invitations = invitations.filter((i) => i.id !== id);
+    return r.fulfill(ok({ ...found, contact: null, status: 'WITHDRAWN' }));
   });
   await page.route(/\/api\/v1\/admin\/settings$/, (r) => r.fulfill(ok([{ key: 'booking.max_days_ahead', value: 60, updated_by: admin.id, updated_at: '2026-11-18T03:00:00Z' }])));
   await page.route(/\/api\/v1\/admin\/settings\/[^/]+$/, (r) => {

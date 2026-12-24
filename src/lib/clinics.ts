@@ -3,6 +3,7 @@ import type { components } from '@mediconnect/api-client';
 export type ClinicDetail = components['schemas']['ClinicManagementResource'];
 export type ClinicSummary = components['schemas']['ClinicSummaryResource'];
 export type ClinicLocation = ClinicDetail['locations'][number];
+export type ClinicInvitation = components['schemas']['ClinicMemberInvitationResource'];
 
 export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 

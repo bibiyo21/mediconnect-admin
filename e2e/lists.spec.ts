@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll, mockApi, refunds } from './helpers';
 
-/** Admin increment 7: paged clinic list, rows of the previous filter, and two texts. Synthetic data only. */
+/** Admin increment 7: paged clinic list, rows of the previous filter, and two texts. Synthetic data only. Review n-7: paging while typing. */
 const answer = (data: unknown, meta: object = {}) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data, meta, message: null }) });
 
 /** A server answer the test lets through when it is ready. */
@@ -106,7 +106,7 @@ test('a refused refund that cannot be sent again is not told to send it again', 
   await expect(page.getByRole('button', { name: /^Record a manual return/ })).toBeVisible();
 });
 
-test('staff who may not see the member list are not told there is no staff', async ({ page }) => {
+test('an empty member list that may be hidden is not called empty staff', async ({ page }) => {
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
   await page.route(/\/api\/v1\/clinics\/[^/]+\/management$/, (r) => r.fulfill(answer({
     id: '01a1ec01-0000-7000-8000-00000000c001', name: 'Santos Family Clinic', slug: 'santos', description: null, status: 'ACTIVE',
@@ -114,8 +114,31 @@ test('staff who may not see the member list are not told there is no staff', asy
     locations: [], holidays: [], members: [], abilities: { update: false, manage_hours: false, manage_staff: false, manage_doctors: false },
   })));
   await page.goto('/clinics/01a1ec01-0000-7000-8000-00000000c001');
-  await expect(page.getByText('The staff list is shown to clinic managers only.')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('No staff to show.')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText('No staff yet.')).toHaveCount(0);
   await expectNoHorizontalScroll(page);
   expect(await axeViolations(page)).toEqual([]);
 });
+
+// n-7: for 0.3 s after typing, the page number still belongs to the previous search.
+for (const list of [
+  { path: '/clinics', url: /\/api\/v1\/admin\/clinics(\?.*)?$/, search: 'Search by name', row: (n: number) => clinics[n] },
+  { path: '/hmos', url: /\/api\/v1\/admin\/hmos(\?.*)?$/, search: 'Search by name', row: (n: number) => ({ id: `h${n}`, canonical_name: `Clinic ${n}`, status: 'ACTIVE', verification_status: 'VERIFIED' }) },
+]) {
+  test(`${list.path}: a page cannot be turned while the typed search is not yet sent`, async ({ page }) => {
+    await mockApi(page);
+    const asked: string[] = [];
+    await page.route(list.url, (r) => {
+      asked.push(new URL(r.request().url()).searchParams.get('page') ?? '1');
+      return r.fulfill(answer(Array.from({ length: 25 }, (_, n) => list.row(n)), { page: 1, per_page: 25, total: 101, last_page: 5 }));
+    });
+    await page.clock.install();
+    await page.goto(list.path);
+    const next = page.getByRole('button', { name: 'Next' });
+    await expect(next).toBeEnabled({ timeout: 60_000 });
+    await page.clock.pauseAt(Date.now() + 60_000);
+    await page.getByLabel(list.search).fill('Clinic 10');
+    await expect(next).toBeDisabled();
+    expect(asked).not.toContain('2');
+  });
+}

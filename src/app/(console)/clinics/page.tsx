@@ -30,7 +30,7 @@ export default function Clinics() {
   const rows = data?.rows ?? [];
   // Also while the search box waits for typing to stop.
   const outdated = stale || (isAdmin && data !== null && typed !== term);
-  const empty = !isAdmin ? 'You are not a member of any clinic yet. A clinic manager can add you.'
+  const empty = !isAdmin ? 'You are not a member of any clinic yet. A clinic manager can invite you.'
     : search ? 'No clinic name starts with that.' : 'No clinics yet. Add the first one above.';
 
   return (
@@ -64,7 +64,7 @@ export default function Clinics() {
           </div>
         ) : null}
       </Results>
-      {data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
+      {data?.meta && (rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={outdated} /> : null}
     </>
   );
 }

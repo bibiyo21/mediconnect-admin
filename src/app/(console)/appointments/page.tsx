@@ -22,7 +22,7 @@ export default function Appointments() {
       <PageHeader title="Appointments" description="Appointments at the clinic locations you work at, soonest first." />
       {clinics.loading && !clinics.data ? <StateMessage state="loading" message="Loading your clinics" /> : null}
       {clinics.error ? <StateMessage state="error" message={userMessage(clinics.error)} onRetry={clinics.reload} /> : null}
-      {clinics.data && clinics.data.length === 0 ? <StateMessage state="empty" message="You are not a member of any clinic yet. A clinic manager can add you." /> : null}
+      {clinics.data && clinics.data.length === 0 ? <StateMessage state="empty" message="You are not a member of any clinic yet. A clinic manager can invite you." /> : null}
       {clinics.data && clinics.data.length > 0 ? <Queue clinics={clinics.data} /> : null}
     </>
   );

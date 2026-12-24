@@ -19,7 +19,8 @@ export default function HmoDirectory() {
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
 
-  const term = useDebounced(q.trim());
+  const typed = q.trim();
+  const term = useDebounced(typed);
 
   const { data, error, loading, stale, reload } = useLoad(async () => {
     const result = await api.GET('/admin/hmos', { params: { query: {
@@ -30,6 +31,8 @@ export default function HmoDirectory() {
     } } });
     return { rows: unwrap(result) as Hmo[], meta: (result.data as { meta?: Meta } | undefined)?.meta };
   }, [term, status, verification, page]);
+  // Also while the search box waits for typing to stop.
+  const outdated = stale || (data !== null && typed !== term);
 
   return (
     <>
@@ -50,7 +53,7 @@ export default function HmoDirectory() {
 
       {loading && !data ? <StateMessage state="loading" message="Loading organizations" /> : null}
       {error ? <StateMessage state="error" message={hmoMessage(error)} onRetry={reload} /> : null}
-      <Results stale={stale || q.trim() !== term && data !== null}>
+      <Results stale={outdated}>
         {!error && data && data.rows.length === 0 ? <StateMessage state="empty" message="No organization matches." /> : null}
         {!error && data && data.rows.length > 0 ? (
           <Card>
@@ -68,7 +71,7 @@ export default function HmoDirectory() {
           </Card>
         ) : null}
       </Results>
-      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} /> : null}
+      {!error && data?.meta && (data.rows.length > 0 || page > 1) ? <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={outdated} /> : null}
     </>
   );
 }

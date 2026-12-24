@@ -3,10 +3,12 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { WaitingInvitations } from '@/components/clinic-invitations';
 import { DoctorSchedules } from '@/components/schedules';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, fieldError, formatDateTime, prepareWrites, unwrap, userMessage } from '@/lib/api';
 import { DAYS, hoursSummary, type ClinicDetail, type ClinicLocation } from '@/lib/clinics';
+import { outcomeUnknown } from '@/lib/refunds';
 import { hasRole, useSession } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 
@@ -28,6 +30,14 @@ export default function ClinicPage() {
     setNotice(message);
   };
   const can = shown.abilities;
+  // A failed read keeps what is on screen.
+  const reread = async () => {
+    try {
+      setClinic(unwrap(await api.GET('/clinics/{clinicId}/management', { params: { path: { clinicId: id } } })) as ClinicDetail);
+    } catch {
+      // Nothing to say: the page keeps the last answer.
+    }
+  };
 
   return (
     <>
@@ -43,7 +53,7 @@ export default function ClinicPage() {
       {shown.locations.map((l) => <LocationCard key={l.id} clinic={shown} location={l} onDone={done} />)}
       {can.update ? <NewLocation clinicId={shown.id} onDone={done} /> : null}
       <Holidays clinic={shown} onDone={done} />
-      <Staff clinic={shown} onDone={done} />
+      <Staff clinic={shown} onDone={done} onRead={setClinic} onReread={reread} />
       {can.manage_doctors ? <Doctors clinic={shown} /> : null}
       {can.manage_doctors ? <DoctorSchedules clinic={shown} /> : null}
     </>
@@ -278,17 +288,28 @@ function Holidays({ clinic, onDone }: { clinic: ClinicDetail; onDone: Done }) {
   );
 }
 
-function Staff({ clinic, onDone }: { clinic: ClinicDetail; onDone: Done }) {
+/** Adding someone only invites them: they join when they accept (HAG-125). */
+function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onDone: Done; onRead: (clinic: ClinicDetail) => void; onReread: () => void }) {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('CLINIC_STAFF');
   const { error, busy, run } = useAction();
 
-  const add = (event: FormEvent) => {
+  const [sent, setSent] = useState(0);
+  const [outcome, setOutcome] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
+
+  const invite = (event: FormEvent) => {
     event.preventDefault();
+    setOutcome(null);
     void run('add', async () => {
-      const updated = unwrap(await api.POST('/clinics/{clinicId}/members', { params: { path: { clinicId: clinic.id } }, body: { email: email.trim(), member_role: role as 'CLINIC_STAFF' } })) as ClinicDetail;
-      setEmail('');
-      onDone(updated, 'Staff member added.');
+      try {
+        onRead(unwrap(await api.POST('/clinics/{clinicId}/members', { params: { path: { clinicId: clinic.id } }, body: { email: email.trim(), member_role: role as 'CLINIC_STAFF' } })) as ClinicDetail);
+        setEmail('');
+        setOutcome({ tone: 'success', text: 'Invitation sent. They join the clinic when they accept it in the MediConnect app.' });
+      } catch (e) {
+        if (!outcomeUnknown(e)) throw e;
+        setOutcome({ tone: 'warning', text: 'We do not know if the invitation was sent. Check the Waiting list before inviting again.' });
+      }
+      setSent((n) => n + 1);
     });
   };
   const remove = (memberId: string, label: string) => void run(memberId, async () => {
@@ -300,9 +321,9 @@ function Staff({ clinic, onDone }: { clinic: ClinicDetail; onDone: Done }) {
       {error && !fieldError(error, 'email') ? <Notice tone="error">{userMessage(error)}</Notice> : null}
       {clinic.members.length === 0 ? (
         // The server sends an empty list to those who may not see it.
-        <p className="muted">{clinic.abilities.manage_staff ? 'No staff yet.' : 'The staff list is shown to clinic managers only.'}</p>
+        <p className="muted">{clinic.abilities.manage_staff ? 'No staff yet.' : 'No staff to show.'}</p>
       ) : (
-        <ul className="settings-list">
+        <ul className="settings-list" aria-label="Staff members">
           {clinic.members.map((m) => (
             <li key={m.id}>
               <span>
@@ -315,14 +336,19 @@ function Staff({ clinic, onDone }: { clinic: ClinicDetail; onDone: Done }) {
         </ul>
       )}
       {clinic.abilities.manage_staff ? (
-        <form className="filters" onSubmit={add}>
-          <TextField label="Email of their MediConnect account" type="email" value={email} onChange={(e) => setEmail(e.target.value)} error={fieldError(error, 'email')} required />
-          <SelectField label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="CLINIC_STAFF">Staff (front desk)</option>
-            <option value="CLINIC_MANAGER">Manager</option>
-          </SelectField>
-          <Button type="submit" variant="secondary" loading={busy === 'add'}>Add staff member</Button>
-        </form>
+        <>
+          {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
+          <form className="filters" onSubmit={invite}>
+            <p className="muted small filters__help">A manager also has to set up two-step sign-in. Front desk staff do not.</p>
+            <TextField label="Their email address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} error={fieldError(error, 'email')} required />
+            <SelectField label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
+              <option value="CLINIC_STAFF">Staff (front desk)</option>
+              <option value="CLINIC_MANAGER">Manager</option>
+            </SelectField>
+            <Button type="submit" variant="secondary" loading={busy === 'add'}>Invite staff member</Button>
+          </form>
+          <WaitingInvitations clinic={clinic} sent={sent} onGone={onReread} />
+        </>
       ) : null}
     </Card>
   );
