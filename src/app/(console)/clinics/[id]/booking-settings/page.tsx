@@ -1,0 +1,439 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import { WriteForm, useHmoWrite } from '@/components/hmo';
+import { Badge, Button, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
+import { api, ApiError, fieldError, formatDateTime, unwrap, userMessage } from '@/lib/api';
+import {
+  changedGroups, DESK_METHODS, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, NO_SETTINGS, rebaseDraft, toRequest,
+  type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings,
+} from '@/lib/booking-settings';
+import type { ClinicDetail } from '@/lib/clinics';
+import { useSession } from '@/lib/session';
+import { useLoad } from '@/lib/useLoad';
+
+/** A scope as the page names it. */
+interface Named {
+  scope: Scope;
+  name: string;
+  timezone: string;
+}
+
+const scopeKey = (type: string, id: string) => `${type}:${id}`;
+
+const readPolicies = async (clinicId: string) =>
+  unwrap(await api.GET('/clinics/{clinicId}/booking-policies', { params: { path: { clinicId } } })) as unknown as Policy[];
+
+export default function BookingSettingsPage() {
+  const { id } = useParams<{ id: string }>();
+  const { data, error, loading, reload } = useLoad(async () => {
+    // The settings first: their answer says whether this person may be here at all.
+    const policies = await readPolicies(id);
+    const path = { clinicId: id };
+    const [clinic, modes, assignments] = await Promise.all([
+      api.GET('/clinics/{clinicId}/management', { params: { path } }).then((r) => unwrap(r) as ClinicDetail),
+      api.GET('/clinics/{clinicId}/service-modes', { params: { path } }).then((r) => unwrap(r)),
+      api.GET('/clinics/{clinicId}/doctor-assignments', { params: { path } }).then((r) => unwrap(r)),
+    ]);
+    return { policies, clinic, modes, assignments };
+  }, [id]);
+  const [saves, setSaves] = useState(0);
+
+  const back = <p><Link href={`/clinics/${id}`}>← Back to the clinic</Link></p>;
+
+  if (loading && !data) return <><PageHeader title="Booking settings" /><StateMessage state="loading" message="Loading booking settings" /></>;
+  if (!data) {
+    const status = error instanceof ApiError ? error.status : 0;
+    return (
+      <>
+        {back}
+        <PageHeader title="Booking settings" />
+        {status === 403 ? <StateMessage state="error" message="You do not have access to the booking settings of this clinic. Only its clinic manager can see and change them, for the locations they manage." />
+          : status === 404 ? <StateMessage state="error" message="Clinic not found." />
+            : <StateMessage state="error" message={userMessage(error)} onRetry={reload} />}
+      </>
+    );
+  }
+
+  const { clinic, policies, modes, assignments } = data;
+  const doctor = (profileId: string) => assignments.find((a) => a.doctor_profile_id === profileId)?.doctor_display_name ?? 'Doctor';
+  const locations = policies.filter((p) => p.scope_type === 'CLINIC_LOCATION').map((p) => {
+    const location = clinic.locations.find((l) => l.id === p.scope_id);
+    const name = location?.name ?? 'Location';
+    const timezone = location?.timezone ?? 'Asia/Manila';
+    return {
+      policy: p,
+      name,
+      timezone,
+      active: location?.status !== 'INACTIVE',
+      services: modes.filter((m) => m.clinic_location_id === p.scope_id && m.service_mode_id !== null).map((m) => ({
+        scope: { type: 'SERVICE_MODE', id: m.service_mode_id! } as Scope,
+        name: `${doctor(m.doctor_profile_id)} · ${m.service_name}`,
+        timezone,
+      })),
+    };
+  });
+  const named = new Map<string, Named>(locations.flatMap((l) => [
+    [scopeKey('CLINIC_LOCATION', l.policy.scope_id), { scope: { type: 'CLINIC_LOCATION', id: l.policy.scope_id }, name: l.name, timezone: l.timezone }] as const,
+    ...l.services.map((s) => [scopeKey('SERVICE_MODE', s.scope.id), { ...s, name: `${s.name} (${l.name})` }] as const),
+  ]));
+  const nameOf = (v: PolicyVersion): Named => {
+    const known = named.get(scopeKey(v.scope_type, v.scope_id));
+    if (known) return known;
+    const location = locations.find((l) => l.policy.scope_id === v.clinic_location_id);
+    return { scope: { type: 'SERVICE_MODE', id: v.scope_id }, name: `A service that is no longer offered (${location?.name ?? 'Location'})`, timezone: location?.timezone ?? 'Asia/Manila' };
+  };
+  const policyOf = (scope: Scope, locationId: string): Policy =>
+    policies.find((p) => p.scope_type === scope.type && p.scope_id === scope.id)
+    ?? { scope_type: scope.type, scope_id: scope.id, clinic_location_id: locationId, version: 0, effective_from: null, settings: NO_SETTINGS };
+  const saved = () => setSaves((n) => n + 1);
+
+  return (
+    <>
+      {back}
+      <PageHeader title="Booking settings" description={clinic.name} />
+      <Notice>Saved settings take effect when online booking terms are switched on.</Notice>
+      <p className="muted">
+        Where nothing is set, the standard applies: no reservation fee, bookings confirmed automatically, and patients can pay at the clinic or online.
+        A clinic cannot change what a patient gets back when the clinic or the doctor cancels.
+      </p>
+      {locations.map((l) => (
+        <section key={l.policy.scope_id} className="card" aria-labelledby={`loc-${l.policy.scope_id}`}>
+          <div className="page-header">
+            <h2 id={`loc-${l.policy.scope_id}`} className="card__title">{l.name}</h2>
+            {l.active ? null : <Badge>Inactive</Badge>}
+          </div>
+          <ScopeSettings clinicId={id} scope={{ type: 'CLINIC_LOCATION', id: l.policy.scope_id }} title="Whole location" name={l.name} timezone={l.timezone} policy={l.policy} onSaved={saved} />
+          {l.services.length === 0 ? <p className="muted">No doctor’s service here has a booking mode yet, so there is nothing to set per service.</p> : null}
+          {l.services.map((s) => (
+            <ScopeSettings key={s.scope.id} clinicId={id} scope={s.scope} title={s.name} name={`${s.name} at ${l.name}`} timezone={s.timezone} policy={policyOf(s.scope, l.policy.scope_id)} onSaved={saved} />
+          ))}
+        </section>
+      ))}
+      <History clinicId={id} saves={saves} nameOf={nameOf} members={clinic.members} />
+    </>
+  );
+}
+
+function Summary({ settings, isMode }: { settings: Settings; isMode: boolean }) {
+  return (
+    <dl className="details">
+      {GROUP_KEYS.map((g) => <Row key={g} group={g} value={describeSetting(g, settings, isMode)} />)}
+    </dl>
+  );
+}
+
+const Row = ({ group, value }: { group: Group; value: string }) => <><dt>{groupLabel(group)}</dt><dd>{value}</dd></>;
+
+/** The edit in progress: `base` is what the form started from, the version the save names. */
+interface Editing {
+  base: Policy;
+  draft: Draft;
+}
+
+/** Someone else saved first. `changes` is null until the newly saved settings have been read. */
+type Conflict = { changes: { group: Group; was: string; now: string; mine: boolean }[] | null; failed: boolean };
+
+function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved }: {
+  clinicId: string;
+  scope: Scope;
+  title: string;
+  name: string;
+  timezone: string;
+  policy: Policy;
+  onSaved: () => void;
+}) {
+  const write = useHmoWrite();
+  const isMode = scope.type === 'SERVICE_MODE';
+  const [current, setCurrent] = useState(policy);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [errors, setErrors] = useState<DraftErrors>({});
+  const [conflict, setConflict] = useState<Conflict | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null);
+  const block = useRef<HTMLDivElement>(null);
+  const editButton = useRef<HTMLDivElement>(null);
+  const wasEditing = useRef(false);
+
+  // The keyboard goes back to "Edit" when the form it was in closes.
+  useEffect(() => {
+    if (!editing && wasEditing.current) editButton.current?.querySelector('button')?.focus();
+    wasEditing.current = editing !== null;
+  }, [editing]);
+
+  // To the first field with a problem.
+  useEffect(() => {
+    block.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [errors, write.error]);
+
+  const read = async (): Promise<Policy> =>
+    (await readPolicies(clinicId)).find((p) => p.scope_type === scope.type && p.scope_id === scope.id) ?? { ...policy, version: 0, effective_from: null, settings: NO_SETTINGS };
+
+  const close = () => {
+    setEditing(null);
+    setErrors({});
+    setConflict(null);
+    write.reset();
+  };
+
+  /** After a 409: read what is saved now, keep the person's changes over it, and say what differs. */
+  const compare = async (from: Editing) => {
+    setConflict({ changes: null, failed: false });
+    try {
+      const latest = await read();
+      const changes = changedGroups(from.base.settings, latest.settings).map((group) => ({
+        group,
+        was: describeSetting(group, from.base.settings, isMode),
+        now: describeSetting(group, latest.settings, isMode),
+        mine: editedGroup(from.base.settings, from.draft, group),
+      }));
+      setCurrent(latest);
+      setEditing({ base: latest, draft: rebaseDraft(from.base.settings, from.draft, latest.settings) });
+      setConflict({ changes, failed: false });
+    } catch {
+      setConflict({ changes: null, failed: true });
+    }
+  };
+
+  /** A sent save with no answer, closed by the person: show what the server has. */
+  const check = async () => {
+    setNotice({ tone: 'warning', text: 'Reading what is saved…' });
+    try {
+      setCurrent(await read());
+      setNotice({ tone: 'warning', text: 'These are the settings saved now. Check them before changing anything.' });
+      onSaved();
+    } catch {
+      setNotice({ tone: 'error', text: 'We could not read the saved settings. Reload the page to see them.' });
+    }
+  };
+
+  const submit = () => {
+    if (!editing) return;
+    setNotice(null);
+    // While an answer is missing, the same request is sent again (useGuardedWrite holds it).
+    const { body, errors: found } = toRequest(editing.draft, scope, editing.base.version);
+    if (!body) return setErrors(found ?? {});
+    setErrors({});
+    void write.send('save', body, async (key, b: PolicyRequest) =>
+      unwrap(await api.PUT('/clinics/{clinicId}/booking-policies', { params: { path: { clinicId }, header: { 'Idempotency-Key': key } }, body: b })) as unknown as Policy, {
+      onDone: (result) => {
+        setCurrent(result);
+        close();
+        setNotice({ tone: 'success', text: result.version === editing.base.version ? 'Nothing was different, so nothing new was saved.' : 'Settings saved.' });
+        onSaved();
+      },
+      onRefused: (error) => {
+        if (error instanceof ApiError && error.code === 'CONCURRENT_MODIFICATION') {
+          write.reset();
+          void compare(editing);
+        } else if (error instanceof ApiError && error.status === 404) {
+          setNotice({ tone: 'error', text: 'This location or service is no longer part of the clinic. Reload the page.' });
+        }
+      },
+    });
+  };
+
+  /** Drop the person's changes after a conflict; the pressed button goes away, so the keyboard moves to the first field. */
+  const discard = () => {
+    setEditing({ base: current, draft: draftFrom(current.settings) });
+    setErrors({});
+    setConflict(null);
+    block.current?.querySelector('select')?.focus();
+  };
+
+  const set = (change: Partial<Draft>) => setEditing((e) => (e ? { ...e, draft: { ...e.draft, ...change } } : e));
+  const headingId = `scope-${scope.id}`;
+
+  return (
+    <div className="doc" role="group" aria-labelledby={headingId} ref={block}>
+      <div className="doc__head">
+        <h3 id={headingId} className="doc__title">{title}</h3>
+        <span className="muted small">{current.version === 0 ? 'Never saved' : current.effective_from ? `Last saved ${formatDateTime(current.effective_from, timezone)}` : ''}</span>
+      </div>
+      {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
+      {editing ? (
+        <>
+          {conflict ? <ConflictNotice conflict={conflict} onRetry={() => void compare(editing)} onDiscard={discard} /> : null}
+          <WriteForm write={write} label={`Booking settings for ${name}`} submitLabel="Save settings" onSubmit={submit}
+            onCancel={(unknown) => { close(); if (unknown) void check(); }}>
+            <Fields draft={editing.draft} set={set} isMode={isMode} saved={editing.base.settings}
+              error={(field, api) => errors[field] ?? fieldError(write.error, api)} />
+          </WriteForm>
+        </>
+      ) : (
+        <>
+          <Summary settings={current.settings} isMode={isMode} />
+          <div ref={editButton}>
+            <Button variant="secondary" aria-label={`Edit settings for ${name}`}
+              onClick={() => { setNotice(null); setEditing({ base: current, draft: draftFrom(current.settings) }); }}>Edit settings</Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ConflictNotice({ conflict, onRetry, onDiscard }: { conflict: Conflict; onRetry: () => void; onDiscard: () => void }) {
+  if (conflict.failed) {
+    return (
+      <Notice tone="error">
+        <div className="stack">
+          <span>Someone else saved these settings while you were editing, so yours were not saved. We could not read theirs. Your changes are still in the form.</span>
+          <Button type="button" variant="secondary" onClick={onRetry}>Read the saved settings</Button>
+        </div>
+      </Notice>
+    );
+  }
+  if (!conflict.changes) return <Notice tone="warning">Someone else saved these settings. Reading what they saved…</Notice>;
+  return (
+    <Notice tone="warning">
+      <div className="stack">
+        <span>Someone else saved these settings while you were editing, so yours were not saved. Your changes are still in the form; the rest now shows what is saved. Check, then save again.</span>
+        {conflict.changes.length === 0 ? <span>The settings shown here did not change.</span> : (
+          <ul className="plain-list" aria-label="Changed by someone else">
+            {conflict.changes.map((c) => (
+              <li key={c.group}><strong>{groupLabel(c.group)}</strong>: now “{c.now}” (was “{c.was}”).{c.mine ? ' You changed this too; the form shows yours.' : ''}</li>
+            ))}
+          </ul>
+        )}
+        <Button type="button" variant="secondary" onClick={onDiscard}>Drop my changes and show the saved settings</Button>
+      </div>
+    </Notice>
+  );
+}
+
+function Fields({ draft, set, isMode, saved, error }: {
+  draft: Draft;
+  set: (change: Partial<Draft>) => void;
+  isMode: boolean;
+  /** What the form started from. */
+  saved: Settings;
+  error: (field: keyof Draft, apiName: string) => string | undefined;
+}) {
+  const unset = <option value="">{isMode ? 'Same as the location' : 'Not set'}</option>;
+  const hasFee = draft.feeType === 'FIXED' || draft.feeType === 'PERCENT';
+  const followup = draft.followRule === 'REDUCED' || draft.followRule === 'WAIVED';
+  const deskError = error('desk', 'desk_methods');
+  return (
+    <>
+      <div className="grid-2">
+        <SelectField label="Booking confirmation" autoFocus value={draft.approval} onChange={(e) => set({ approval: e.target.value })} error={error('approval', 'approval_mode')}>
+          {unset}
+          <option value="AUTO">Confirmed automatically</option>
+          <option value="MANUAL">The clinic approves each booking</option>
+        </SelectField>
+        <SelectField label="Pay at the clinic" value={draft.payAtClinic} onChange={(e) => set({ payAtClinic: e.target.value })} error={error('payAtClinic', 'pay_at_clinic')}>
+          {unset}
+          <option value="true">Yes, patients can pay at the clinic</option>
+          <option value="false">No, patients pay online</option>
+        </SelectField>
+      </div>
+      <fieldset className="checks" aria-describedby={deskError ? 'desk-error' : undefined}>
+        <legend>Ways to pay at the desk</legend>
+        {Object.entries(DESK_METHODS).map(([value, label]) => (
+          <label key={value} className="check">
+            <input type="checkbox" checked={draft.desk.includes(value)}
+              onChange={(e) => set({ desk: e.target.checked ? Object.keys(DESK_METHODS).filter((m) => m === value || draft.desk.includes(m)) : draft.desk.filter((m) => m !== value) })} />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      {deskError ? <p id="desk-error" className="field__error" role="alert">{deskError}</p> : null}
+      <p className="muted small">Tick none to leave it {isMode ? 'the same as the location' : 'not set'}.</p>
+      <SelectField label="When the patient cancels" value={draft.cancel} onChange={(e) => set({ cancel: e.target.value })} error={error('cancel', 'cancellation_rule')}>
+        {unset}
+        <option value="FREE">The reservation fee is returned</option>
+        <option value="NON_REFUNDABLE">The reservation fee is not returned</option>
+        {saved.cancellation_rule === 'DEADLINE' ? <option value="DEADLINE">{describeSetting('cancellation', saved, isMode)}</option> : null}
+      </SelectField>
+      {saved.cancellation_rule === 'DEADLINE' ? <p className="muted small">The number of hours cannot be changed here. If you save another rule, you cannot choose the deadline again here.</p> : null}
+      <div className="grid-2">
+        <SelectField label="Reservation fee" value={draft.feeType} onChange={(e) => set({ feeType: e.target.value })} error={error('feeType', 'reservation_fee_type')}>
+          {unset}
+          <option value="NONE">No reservation fee</option>
+          <option value="FIXED">A fixed amount</option>
+          <option value="PERCENT">A percentage of the consultation fee</option>
+        </SelectField>
+        {draft.feeType === 'FIXED' ? (
+          <TextField label="Fee amount (PHP)" inputMode="decimal" value={draft.feeAmount} onChange={(e) => set({ feeAmount: e.target.value })} error={error('feeAmount', 'reservation_fee_amount')} />
+        ) : null}
+        {draft.feeType === 'PERCENT' ? (
+          <TextField label="Fee (% of the consultation fee)" inputMode="decimal" value={draft.feePercent} onChange={(e) => set({ feePercent: e.target.value })} error={error('feePercent', 'reservation_fee_basis_points')} />
+        ) : null}
+      </div>
+      {hasFee ? <p className="muted small">The fee is part of the consultation fee, never an extra charge.</p> : null}
+      <SelectField label="Follow-up visits" value={draft.followRule} onChange={(e) => set({ followRule: e.target.value })} error={error('followRule', 'followup_rule')}>
+        {unset}
+        <option value="STANDARD">Same reservation fee as any visit</option>
+        <option value="REDUCED">A smaller reservation fee</option>
+        <option value="WAIVED">No reservation fee</option>
+      </SelectField>
+      {followup ? (
+        <div className="grid-2">
+          {draft.followRule === 'REDUCED' ? (
+            <TextField label="A follow-up pays (% of the reservation fee)" inputMode="decimal" value={draft.followPercent} onChange={(e) => set({ followPercent: e.target.value })} error={error('followPercent', 'followup_basis_points')} />
+          ) : null}
+          <SelectField label="Which visits count" value={draft.followApplies} onChange={(e) => set({ followApplies: e.target.value })} error={error('followApplies', 'followup_applies_to')}>
+            <option value="">Choose</option>
+            <option value="FOLLOW_UP_SERVICES">Follow-up services only</option>
+            <option value="ANY_SERVICE">Any service</option>
+          </SelectField>
+          <SelectField label="The earlier visit was with" value={draft.followScope} onChange={(e) => set({ followScope: e.target.value })} error={error('followScope', 'followup_scope')}>
+            <option value="">Choose</option>
+            <option value="DOCTOR">The same doctor</option>
+            <option value="CLINIC">Any doctor at this clinic</option>
+          </SelectField>
+          <TextField label="Within how many days (optional)" inputMode="numeric" hint="Leave empty to count any earlier visit." value={draft.followDays} onChange={(e) => set({ followDays: e.target.value })} error={error('followDays', 'followup_window_days')} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function History({ clinicId, saves, nameOf, members }: { clinicId: string; saves: number; nameOf: (v: PolicyVersion) => Named; members: ClinicDetail['members'] }) {
+  const { account } = useSession();
+  const [page, setPage] = useState(1);
+  const { data, error, loading, stale, reload } = useLoad(async () => {
+    const result = await api.GET('/clinics/{clinicId}/booking-policies/history', { params: { path: { clinicId }, query: { page } } });
+    return { rows: unwrap(result) as unknown as PolicyVersion[], meta: (result.data as unknown as { meta: { page: number; last_page: number; total: number } }).meta };
+  }, [clinicId, page, saves]);
+
+  const who = (userId: string | null) => {
+    if (userId === null) return 'MediConnect';
+    if (userId === account?.id) return 'You';
+    const member = members.find((m) => m.user_id === userId);
+    return member?.name ?? member?.email ?? 'Someone not on your staff list';
+  };
+
+  return (
+    <section className="card" aria-labelledby="history-title">
+      <h2 id="history-title" className="card__title">History</h2>
+      {loading && !data ? <StateMessage state="loading" message="Loading history" /> : null}
+      {error ? <StateMessage state="error" message={userMessage(error)} onRetry={reload} /> : null}
+      {data && data.rows.length === 0 && !error ? <p className="muted">Nothing has been saved yet.</p> : null}
+      {data && data.rows.length > 0 ? (
+        <>
+          <Results stale={stale}>
+            <ul className="history" aria-label="Changes">
+              {data.rows.map((v) => {
+                const scope = nameOf(v);
+                const isMode = v.scope_type === 'SERVICE_MODE';
+                return (
+                  <li key={`${v.scope_id}-${v.version}`} className="doc">
+                    <p className="doc__title">{scope.name}</p>
+                    <p className="muted small">{formatDateTime(v.effective_from, scope.timezone)} · {who(v.changed_by)}</p>
+                    <dl className="details">
+                      {groupsOf(v.changed).map((g) => <Row key={g} group={g} value={describeSetting(g, v.settings, isMode)} />)}
+                    </dl>
+                  </li>
+                );
+              })}
+            </ul>
+          </Results>
+          <Pagination page={data.meta.page} lastPage={data.meta.last_page} total={data.meta.total} onPage={setPage} busy={stale} />
+        </>
+      ) : null}
+    </section>
+  );
+}

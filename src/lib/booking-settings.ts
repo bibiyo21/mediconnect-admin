@@ -1,0 +1,173 @@
+/**
+ * A clinic's booking settings (booking fees increment 16): the form, what is sent and the words shown. Money is typed in pesos and sent in
+ * centavos; percentages are typed as percentages and sent as basis points. The limits are the API's.
+ */
+import type { components } from '@mediconnect/api-client';
+import { amountText, parseAmount } from './clinic-payments';
+import { formatMoney } from './refunds';
+
+export type Settings = components['schemas']['BookingSettingsResource'];
+export type Policy = components['schemas']['BookingPolicyResource'];
+export type PolicyVersion = components['schemas']['BookingPolicyVersionResource'];
+export type PolicyRequest = components['schemas']['UpdateBookingPolicyRequest'];
+export type Scope = { type: PolicyRequest['scope_type']; id: string };
+
+export const NO_SETTINGS: Settings = {
+  approval_mode: null, pay_at_clinic: null, desk_methods: null, cancellation_rule: null,
+  reservation_fee_type: null, reservation_fee_amount: null, reservation_fee_basis_points: null, reservation_fee_deductible: null,
+  followup_rule: null, followup_basis_points: null, followup_applies_to: null, followup_scope: null, followup_window_days: null,
+  free_cancellation_hours: null,
+};
+
+export const DESK_METHODS = { CASH: 'Cash', CARD: 'Card', BANK_TRANSFER: 'Bank transfer', OTHER: 'Other' } as const;
+
+/** Form values: an empty string is "not set here". */
+export interface Draft {
+  approval: string;
+  payAtClinic: string;
+  desk: string[];
+  cancel: string;
+  feeType: string;
+  feeAmount: string;
+  feePercent: string;
+  followRule: string;
+  followPercent: string;
+  followApplies: string;
+  followScope: string;
+  followDays: string;
+}
+
+export type DraftErrors = Partial<Record<keyof Draft, string>>;
+
+/** "12.5" to 1250, without floating-point arithmetic; null unless it is from 0.01 to 100 with at most two decimals. */
+export function parsePercent(text: string): number | null {
+  const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(text.trim());
+  if (!match) return null;
+  const points = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+  return points >= 1 && points <= 10_000 ? points : null;
+}
+
+export const percentText = (points: number) => amountText(points).replace(/\.?0+$/, '');
+
+export function draftFrom(s: Settings): Draft {
+  return {
+    approval: s.approval_mode ?? '',
+    payAtClinic: s.pay_at_clinic === null ? '' : String(s.pay_at_clinic),
+    desk: s.desk_methods ?? [],
+    cancel: s.cancellation_rule ?? '',
+    feeType: s.reservation_fee_type ?? '',
+    feeAmount: s.reservation_fee_amount === null ? '' : amountText(s.reservation_fee_amount),
+    feePercent: s.reservation_fee_basis_points === null ? '' : percentText(s.reservation_fee_basis_points),
+    followRule: s.followup_rule ?? '',
+    followPercent: s.followup_basis_points === null ? '' : percentText(s.followup_basis_points),
+    followApplies: s.followup_applies_to ?? '',
+    followScope: s.followup_scope ?? '',
+    followDays: s.followup_window_days === null ? '' : String(s.followup_window_days),
+  };
+}
+
+/** The request for the form, or what is wrong with it. A setting that is not set is left out, so it inherits. */
+export function toRequest(draft: Draft, scope: Scope, expectedVersion: number): { body?: PolicyRequest; errors?: DraftErrors } {
+  const errors: DraftErrors = {};
+  const body: PolicyRequest = { scope_type: scope.type, scope_id: scope.id, expected_version: expectedVersion };
+  const percent = (field: 'feePercent' | 'followPercent') => {
+    const points = parsePercent(draft[field]);
+    if (points === null) errors[field] = 'Enter a percentage from 0.01 to 100, with at most two decimals.';
+    return points;
+  };
+
+  if (draft.approval) body.approval_mode = draft.approval as 'AUTO';
+  if (draft.payAtClinic) body.pay_at_clinic = draft.payAtClinic === 'true';
+  if (draft.desk.length) body.desk_methods = draft.desk as ('CASH')[];
+  if (draft.cancel) body.cancellation_rule = draft.cancel as 'FREE';
+
+  if (draft.feeType) body.reservation_fee_type = draft.feeType as 'NONE';
+  if (draft.feeType === 'FIXED' || draft.feeType === 'PERCENT') body.reservation_fee_deductible = true;
+  if (draft.feeType === 'FIXED') {
+    const centavos = parseAmount(draft.feeAmount);
+    if (centavos === null || centavos < 1 || centavos > 100_000_000) errors.feeAmount = 'Enter an amount in pesos from 0.01 to 1,000,000.00, with at most two decimals.';
+    else body.reservation_fee_amount = centavos;
+  }
+  if (draft.feeType === 'PERCENT') body.reservation_fee_basis_points = percent('feePercent');
+
+  if (draft.followRule) body.followup_rule = draft.followRule as 'STANDARD';
+  if (draft.followRule === 'REDUCED') body.followup_basis_points = percent('followPercent');
+  if (draft.followRule === 'REDUCED' || draft.followRule === 'WAIVED') {
+    if (draft.followApplies) body.followup_applies_to = draft.followApplies as 'ANY_SERVICE';
+    else errors.followApplies = 'Choose which visits count.';
+    if (draft.followScope) body.followup_scope = draft.followScope as 'DOCTOR';
+    else errors.followScope = 'Choose where the earlier visit was.';
+    const days = draft.followDays.trim();
+    if (days) {
+      if (!/^\d{1,4}$/.test(days) || Number(days) < 1 || Number(days) > 3650) errors.followDays = 'Enter a number of days from 1 to 3650, or leave it empty.';
+      else body.followup_window_days = Number(days);
+    }
+  }
+
+  return Object.keys(errors).length ? { errors } : { body };
+}
+
+/** The settings as the person thinks of them: what is shown, compared and kept together. */
+const GROUPS = {
+  approval: { label: 'Booking confirmation', fields: ['approval_mode'], draft: ['approval'] },
+  payAtClinic: { label: 'Pay at the clinic', fields: ['pay_at_clinic'], draft: ['payAtClinic'] },
+  desk: { label: 'Ways to pay at the desk', fields: ['desk_methods'], draft: ['desk'] },
+  cancellation: { label: 'When the patient cancels', fields: ['cancellation_rule', 'free_cancellation_hours'], draft: ['cancel'] },
+  fee: { label: 'Reservation fee', fields: ['reservation_fee_type', 'reservation_fee_amount', 'reservation_fee_basis_points', 'reservation_fee_deductible'], draft: ['feeType', 'feeAmount', 'feePercent'] },
+  followup: { label: 'Follow-up visits', fields: ['followup_rule', 'followup_basis_points', 'followup_applies_to', 'followup_scope', 'followup_window_days'], draft: ['followRule', 'followPercent', 'followApplies', 'followScope', 'followDays'] },
+} as const satisfies Record<string, { label: string; fields: readonly (keyof Settings)[]; draft: readonly (keyof Draft)[] }>;
+
+export type Group = keyof typeof GROUPS;
+export const GROUP_KEYS = Object.keys(GROUPS) as Group[];
+export const groupLabel = (group: Group) => GROUPS[group].label;
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export const changedGroups = (before: Settings, after: Settings) => GROUP_KEYS.filter((g) => GROUPS[g].fields.some((f) => !same(before[f], after[f])));
+
+/** The groups of the history's changed setting names. */
+export const groupsOf = (names: string[]) => GROUP_KEYS.filter((g) => GROUPS[g].fields.some((f) => names.includes(f)));
+
+export const editedGroup = (base: Settings, draft: Draft, group: Group) => GROUPS[group].draft.some((f) => !same(draftFrom(base)[f], draft[f]));
+
+/** The form after someone else saved: what the person changed stays, everything else shows the newly saved value. */
+export function rebaseDraft(base: Settings, draft: Draft, latest: Settings): Draft {
+  const next = draftFrom(latest);
+  for (const group of GROUP_KEYS) {
+    if (editedGroup(base, draft, group)) for (const field of GROUPS[group].draft) Object.assign(next, { [field]: draft[field] });
+  }
+  return next;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+export function describeSetting(group: Group, s: Settings, isMode: boolean): string {
+  const unset = isMode ? 'Same as the location' : 'Not set';
+  switch (group) {
+    case 'approval':
+      return s.approval_mode === null ? unset : s.approval_mode === 'MANUAL' ? 'The clinic approves each booking' : 'Confirmed automatically';
+    case 'payAtClinic':
+      return s.pay_at_clinic === null ? unset : s.pay_at_clinic ? 'Yes, patients can pay at the clinic' : 'No, patients pay online';
+    case 'desk':
+      return s.desk_methods === null ? unset : s.desk_methods.map((m) => DESK_METHODS[m as keyof typeof DESK_METHODS] ?? m).join(', ');
+    case 'cancellation':
+      if (s.cancellation_rule === null) return unset;
+      if (s.cancellation_rule === 'DEADLINE') {
+        return s.free_cancellation_hours === null ? 'Free until a deadline before the visit' : `Free until ${plural(s.free_cancellation_hours, 'hour')} before the visit`;
+      }
+      return s.cancellation_rule === 'NON_REFUNDABLE' ? 'The reservation fee is not returned' : 'The reservation fee is returned';
+    case 'fee':
+      if (s.reservation_fee_type === null) return unset;
+      if (s.reservation_fee_type === 'FIXED') return `${formatMoney({ amount: s.reservation_fee_amount ?? 0, currency: 'PHP' })}, part of the consultation fee`;
+      if (s.reservation_fee_type === 'PERCENT') return `${percentText(s.reservation_fee_basis_points ?? 0)}% of the consultation fee, part of it`;
+      return 'No reservation fee';
+    case 'followup': {
+      if (s.followup_rule === null) return unset;
+      if (s.followup_rule === 'STANDARD') return 'Same reservation fee as any visit';
+      const pays = s.followup_rule === 'WAIVED' ? 'No reservation fee' : `${percentText(s.followup_basis_points ?? 0)}% of the reservation fee`;
+      const visits = s.followup_applies_to === 'ANY_SERVICE' ? 'for any service' : 'for follow-up services';
+      const earlier = s.followup_scope === 'CLINIC' ? 'after a visit with any doctor at this clinic' : 'after a visit with the same doctor';
+      return `${pays} ${visits}, ${earlier}${s.followup_window_days === null ? '' : `, within ${plural(s.followup_window_days, 'day')}`}`;
+    }
+  }
+}

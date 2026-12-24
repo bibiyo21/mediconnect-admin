@@ -1,0 +1,351 @@
+import { expect, test, type Page } from '@playwright/test';
+import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+
+/** A clinic's booking settings (booking fees increment 16), for its manager. Synthetic data only. */
+const CLINIC_ID = '01a1ec01-0000-7000-8000-00000000c001';
+const LOCATION = '01a1ec01-0000-7000-8000-00000000l001';
+const PAGE = `/clinics/${CLINIC_ID}/booking-settings`;
+const LIST = /\/api\/v1\/clinics\/[^/]+\/booking-policies$/;
+const HISTORY = /\/api\/v1\/clinics\/[^/]+\/booking-policies\/history(\?.*)?$/;
+const EFFECT = 'Saved settings take effect when online booking terms are switched on.';
+
+const body = (status: number, data: object) => ({ status, contentType: 'application/json', body: JSON.stringify(data) });
+const answer = (data: unknown, meta: object = {}) => body(200, { success: true, data, meta, message: null });
+const refuse = (status: number, code: string, message: string, errors: Record<string, string[]> = {}) => body(status, { success: false, message, errors, code, request_id: null });
+
+const none = {
+  approval_mode: null, pay_at_clinic: null, desk_methods: null, cancellation_rule: null,
+  reservation_fee_type: null, reservation_fee_amount: null, reservation_fee_basis_points: null, reservation_fee_deductible: null,
+  followup_rule: null, followup_basis_points: null, followup_applies_to: null, followup_scope: null, followup_window_days: null,
+  free_cancellation_hours: null,
+};
+const policy = (over: object = {}, settings: object = {}) => ({ scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, clinic_location_id: LOCATION, version: 0, effective_from: null as string | null, settings: { ...none, ...settings }, ...over });
+const saved = (settings: object, version = 2) => policy({ version, effective_from: '2026-12-20T02:00:00+00:00' }, settings);
+const version = (over: object = {}) => ({ scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, clinic_location_id: LOCATION, version: 1, effective_from: '2026-12-20T02:00:00+00:00', effective_until: null, changed_by: 'u1', changed: ['approval_mode', 'reservation_fee_type', 'reservation_fee_amount'], settings: { ...none, approval_mode: 'MANUAL', reservation_fee_type: 'FIXED', reservation_fee_amount: 5000, reservation_fee_deductible: true }, ...over });
+const paged = (rows: unknown[], page = 1, lastPage = 1) => answer(rows, { page, per_page: 25, total: rows.length, last_page: lastPage });
+
+interface Put { key: string | undefined; body: Record<string, unknown> }
+
+/** A clinic manager, one location and one service mode. `current` is what the server holds; a test may change it. */
+async function setup(page: Page, start = [policy()]) {
+  const server = { current: start, puts: [] as Put[], history: [] as object[] };
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  await page.route(LIST, (r) => {
+    if (r.request().method() === 'GET') return r.fulfill(answer(server.current));
+    const put = { key: r.request().headers()['idempotency-key'], body: r.request().postDataJSON() as Record<string, unknown> };
+    server.puts.push(put);
+    const { scope_type, scope_id, expected_version, ...settings } = put.body;
+    const next = policy({ scope_type, scope_id, version: Number(expected_version) + 1, effective_from: '2026-12-21T02:00:00+00:00' }, settings);
+    server.current = [...server.current.filter((p) => p.scope_id !== scope_id), next];
+    server.history = [version({ scope_type, scope_id, version: next.version, changed: Object.keys(settings), settings: next.settings, changed_by: '01a1ec01-0000-7000-8000-00000000a001' }), ...server.history];
+    return r.fulfill(answer(next));
+  });
+  await page.route(HISTORY, (r) => r.fulfill(paged(server.history)));
+  return server;
+}
+
+async function open(page: Page) {
+  await page.goto(PAGE);
+  await expect(page.getByRole('heading', { name: 'Makati branch', level: 2 })).toBeVisible({ timeout: 60_000 });
+}
+
+const scope = (page: Page, name = 'Whole location') => page.getByRole('group', { name });
+const edit = (page: Page) => page.getByRole('button', { name: 'Edit settings for Makati branch' }).click();
+const form = (page: Page) => page.getByRole('form', { name: 'Booking settings for Makati branch' });
+const save = (page: Page) => form(page).getByRole('button', { name: 'Save settings' }).click();
+async function scan(page: Page) {
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+}
+
+test('the manager reaches it from the clinic, sees loading, then every location and service with nothing saved yet', async ({ page }) => {
+  await setup(page);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(LIST, async (r) => { await held; await r.fallback(); });
+  await page.goto(`/clinics/${CLINIC_ID}`);
+  await page.getByRole('link', { name: 'Booking settings' }).click({ timeout: 60_000 });
+  await expect(page.getByText('Loading booking settings')).toBeVisible({ timeout: 60_000 });
+  await scan(page);
+  release();
+  await expect(page.getByText(EFFECT)).toBeVisible();
+  await expect(scope(page)).toContainText('Never saved');
+  await expect(scope(page)).toContainText('Not set');
+  await expect(scope(page, 'Dr. Ana Reyes · Consultation')).toContainText('Same as the location');
+  await expect(page.getByText('Nothing has been saved yet.')).toBeVisible();
+  await scan(page);
+});
+
+test('saving sends centavos and basis points with a key, keeps focus, and the history says who changed what', async ({ page }) => {
+  const server = await setup(page);
+  await open(page);
+  await edit(page);
+  await expect(form(page).getByLabel('Booking confirmation')).toBeFocused();
+  await form(page).getByLabel('Booking confirmation').selectOption('MANUAL');
+  await form(page).getByLabel('Pay at the clinic').selectOption('true');
+  await form(page).getByLabel('Card').check();
+  await form(page).getByLabel('Cash').check();
+  await form(page).getByLabel('When the patient cancels').selectOption('NON_REFUNDABLE');
+  // Hours cannot be set yet, so a deadline is not offered.
+  await expect(form(page).getByLabel('When the patient cancels').locator('option[value="DEADLINE"]')).toHaveCount(0);
+  await form(page).getByLabel('Reservation fee').selectOption('FIXED');
+  await form(page).getByLabel('Fee amount (PHP)').fill('1,250.50');
+  await expect(form(page).getByText('never an extra charge')).toBeVisible();
+  await form(page).getByLabel('Follow-up visits').selectOption('REDUCED');
+  await form(page).getByLabel('A follow-up pays (% of the reservation fee)').fill('12.5');
+  await form(page).getByLabel('Which visits count').selectOption('FOLLOW_UP_SERVICES');
+  await form(page).getByLabel('The earlier visit was with').selectOption('DOCTOR');
+  await form(page).getByLabel('Within how many days (optional)').fill('30');
+  await scan(page);
+  await save(page);
+  await expect(scope(page).getByText('Settings saved.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit settings for Makati branch' })).toBeFocused();
+  expect(server.puts).toHaveLength(1);
+  expect(server.puts[0].key).toMatch(/^[0-9a-f-]{36}$/i);
+  expect(server.puts[0].body).toEqual({
+    scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, expected_version: 0, approval_mode: 'MANUAL', pay_at_clinic: true, desk_methods: ['CASH', 'CARD'],
+    cancellation_rule: 'NON_REFUNDABLE', reservation_fee_type: 'FIXED', reservation_fee_amount: 125050, reservation_fee_deductible: true,
+    followup_rule: 'REDUCED', followup_basis_points: 1250, followup_applies_to: 'FOLLOW_UP_SERVICES', followup_scope: 'DOCTOR', followup_window_days: 30,
+  });
+  await expect(scope(page)).toContainText('₱1,250.50, part of the consultation fee');
+  await expect(scope(page)).toContainText('12.5% of the reservation fee for follow-up services, after a visit with the same doctor, within 30 days');
+  const history = page.getByRole('list', { name: 'Changes' });
+  await expect(history).toContainText('Makati branch');
+  await expect(history).toContainText('You');
+  await expect(history).toContainText('The clinic approves each booking');
+  await scan(page);
+});
+
+test('a service has its own settings, sent for that service', async ({ page }) => {
+  const server = await setup(page);
+  await open(page);
+  await page.getByRole('button', { name: 'Edit settings for Dr. Ana Reyes · Consultation at Makati branch' }).click();
+  const service = page.getByRole('form', { name: 'Booking settings for Dr. Ana Reyes · Consultation at Makati branch' });
+  await service.getByLabel('Reservation fee').selectOption('PERCENT');
+  await service.getByLabel('Fee (% of the consultation fee)').fill('20');
+  await service.getByRole('button', { name: 'Save settings' }).click();
+  await expect(scope(page, 'Dr. Ana Reyes · Consultation')).toContainText('20% of the consultation fee');
+  expect(server.puts[0].body).toEqual({ scope_type: 'SERVICE_MODE', scope_id: 'mode1', expected_version: 0, reservation_fee_type: 'PERCENT', reservation_fee_basis_points: 2000, reservation_fee_deductible: true });
+});
+
+test('wrong amounts are said at the field and nothing is sent; the server’s refusal is shown at its field', async ({ page }) => {
+  const server = await setup(page);
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Reservation fee').selectOption('FIXED');
+  await form(page).getByLabel('Fee amount (PHP)').fill('50,00');
+  await form(page).getByLabel('Follow-up visits').selectOption('WAIVED');
+  await save(page);
+  const amount = form(page).getByLabel('Fee amount (PHP)');
+  await expect(amount).toHaveAttribute('aria-invalid', 'true');
+  await expect(amount).toBeFocused();
+  await expect(form(page).getByText('Choose which visits count.')).toBeVisible();
+  await expect(form(page).getByText('Choose where the earlier visit was.')).toBeVisible();
+  expect(server.puts).toHaveLength(0);
+  await scan(page);
+  await page.route(LIST, (r) => (r.request().method() === 'PUT' ? r.fulfill(refuse(422, 'VALIDATION_FAILED', 'Validation failed', { reservation_fee_amount: ['The reservation fee amount is too high.'] })) : r.fallback()));
+  await amount.fill('10');
+  await form(page).getByLabel('Follow-up visits').selectOption('');
+  await save(page);
+  await expect(amount).toHaveAttribute('aria-invalid', 'true');
+  await expect(amount).toBeFocused();
+  await expect(form(page).getByText('The reservation fee amount is too high.').first()).toBeVisible();
+});
+
+test('someone else saved first: what changed is shown, the edits stay, and saving again names the new version', async ({ page }) => {
+  const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  let conflict = true;
+  await page.route(LIST, (r) => {
+    if (r.request().method() !== 'PUT' || !conflict) return r.fallback();
+    conflict = false;
+    server.current = [saved({ approval_mode: 'MANUAL', pay_at_clinic: false }, 2)];
+    return r.fulfill(refuse(409, 'CONCURRENT_MODIFICATION', 'These settings were changed by someone else (now version 2). Reload them and try again.'));
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Reservation fee').selectOption('NONE');
+  await save(page);
+  const changes = page.getByRole('list', { name: 'Changed by someone else' });
+  await expect(changes).toContainText('Booking confirmation: now “The clinic approves each booking” (was “Confirmed automatically”).');
+  await expect(changes).toContainText('Pay at the clinic');
+  await expect(form(page).getByLabel('Reservation fee')).toHaveValue('NONE');
+  await expect(form(page).getByLabel('Booking confirmation')).toHaveValue('MANUAL');
+  await scan(page);
+  await save(page);
+  await expect(scope(page).getByText('Settings saved.')).toBeVisible();
+  expect(server.puts.at(-1)?.body).toEqual({ scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, expected_version: 2, approval_mode: 'MANUAL', pay_at_clinic: false, reservation_fee_type: 'NONE' });
+});
+
+test('after a conflict the person can drop their edits and see what is saved', async ({ page }) => {
+  const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  await page.route(LIST, (r) => {
+    if (r.request().method() !== 'PUT') return r.fallback();
+    server.current = [saved({ approval_mode: 'MANUAL' }, 2)];
+    return r.fulfill(refuse(409, 'CONCURRENT_MODIFICATION', 'Changed.'));
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Booking confirmation').selectOption('');
+  await save(page);
+  await expect(page.getByText('You changed this too; the form shows yours.')).toBeVisible();
+  await page.getByRole('button', { name: 'Drop my changes and show the saved settings' }).click();
+  await expect(form(page).getByLabel('Booking confirmation')).toHaveValue('MANUAL');
+  await expect(form(page).getByLabel('Booking confirmation')).toBeFocused();
+  await expect(page.getByRole('list', { name: 'Changed by someone else' })).toHaveCount(0);
+});
+
+test('a conflict whose saved settings cannot be read keeps the edits and can be read again', async ({ page }) => {
+  const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  // The first read after the refused save fails.
+  let failNext = false;
+  await page.route(LIST, (r) => {
+    if (r.request().method() === 'PUT') {
+      server.current = [saved({ approval_mode: 'MANUAL' }, 2)];
+      failNext = true;
+      return r.fulfill(refuse(409, 'CONCURRENT_MODIFICATION', 'Changed.'));
+    }
+    if (!failNext) return r.fallback();
+    failNext = false;
+    return r.fulfill(refuse(500, 'SERVER_ERROR', 'Server Error'));
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Reservation fee').selectOption('NONE');
+  await save(page);
+  await expect(page.getByText('We could not read theirs.', { exact: false })).toBeVisible();
+  await expect(form(page).getByLabel('Reservation fee')).toHaveValue('NONE');
+  await scan(page);
+  await page.getByRole('button', { name: 'Read the saved settings' }).click();
+  await expect(page.getByRole('list', { name: 'Changed by someone else' })).toContainText('Booking confirmation');
+  await expect(form(page).getByLabel('Reservation fee')).toHaveValue('NONE');
+});
+
+test('no answer to a save: nothing is called saved, the fields are locked, and trying again repeats the same key', async ({ page }) => {
+  const server = await setup(page);
+  const keys: (string | undefined)[] = [];
+  await page.route(LIST, (r) => {
+    if (r.request().method() !== 'PUT') return r.fallback();
+    keys.push(r.request().headers()['idempotency-key']);
+    return keys.length === 1 ? r.abort() : r.fallback();
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Booking confirmation').selectOption('MANUAL');
+  await save(page);
+  await expect(page.getByText('We do not know if this went through.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Settings saved.')).toHaveCount(0);
+  await expect(form(page).getByLabel('Booking confirmation')).toBeDisabled();
+  await scan(page);
+  await form(page).getByRole('button', { name: 'Try again' }).click();
+  await expect(scope(page).getByText('Settings saved.')).toBeVisible();
+  expect(keys[1]).toBe(keys[0]);
+  expect(server.puts).toHaveLength(1);
+});
+
+test('closing after no answer reads what is saved', async ({ page }) => {
+  const server = await setup(page);
+  await page.route(LIST, (r) => {
+    if (r.request().method() !== 'PUT') return r.fallback();
+    // It was saved, but the answer is lost.
+    server.current = [saved({ approval_mode: 'MANUAL' }, 1)];
+    return r.abort();
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Booking confirmation').selectOption('MANUAL');
+  await save(page);
+  await form(page).getByRole('button', { name: 'Close and check' }).click();
+  await expect(scope(page).getByText('These are the settings saved now.', { exact: false })).toBeVisible();
+  await expect(scope(page)).toContainText('The clinic approves each booking');
+  await scan(page);
+});
+
+test('a deadline that was already set is shown and can be kept, not made', async ({ page }) => {
+  const server = await setup(page, [saved({ cancellation_rule: 'DEADLINE', free_cancellation_hours: 24 }, 1)]);
+  await open(page);
+  await expect(scope(page)).toContainText('Free until 24 hours before the visit');
+  await edit(page);
+  await expect(form(page).getByLabel('When the patient cancels')).toHaveValue('DEADLINE');
+  await expect(form(page).getByText('The number of hours cannot be changed here.', { exact: false })).toBeVisible();
+  await form(page).getByLabel('Booking confirmation').selectOption('AUTO');
+  await save(page);
+  await expect(scope(page).getByText('Settings saved.')).toBeVisible();
+  expect(server.puts[0].body).toMatchObject({ cancellation_rule: 'DEADLINE' });
+  expect(server.puts[0].body).not.toHaveProperty('free_cancellation_hours');
+});
+
+test('a location-limited manager sees only the locations the server answers with', async ({ page }) => {
+  await setup(page);
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/management$/, async (r) => {
+    const data = (id: string, name: string) => ({ id, name, timezone: 'Asia/Manila', status: 'ACTIVE', operating_hours: [], services: [] });
+    await r.fulfill(answer({ id: CLINIC_ID, name: 'Santos Family Clinic', members: [], locations: [data(LOCATION, 'Makati branch'), data('other', 'Cebu branch')] }));
+  });
+  await open(page);
+  await expect(page.getByText('Cebu branch')).toHaveCount(0);
+});
+
+test('history is paged and names people, the platform and services no longer offered', async ({ page }) => {
+  await setup(page, [saved({ approval_mode: 'MANUAL' }, 1)]);
+  await page.route(HISTORY, (r) => {
+    const at = Number(new URL(r.request().url()).searchParams.get('page') ?? 1);
+    return r.fulfill(at === 1
+      ? answer([version(), version({ version: 2, changed_by: null, scope_type: 'SERVICE_MODE', scope_id: 'gone' }), version({ version: 3, changed_by: 'nobody-known' })], { page: 1, per_page: 25, total: 4, last_page: 2 })
+      : answer([version({ version: 4, changed: ['followup_rule'], settings: { ...none, followup_rule: 'STANDARD' } })], { page: 2, per_page: 25, total: 4, last_page: 2 }));
+  });
+  await open(page);
+  const history = page.getByRole('list', { name: 'Changes' });
+  await expect(history).toContainText('Cora Reyes');
+  await expect(history).toContainText('MediConnect');
+  await expect(history).toContainText('Someone not on your staff list');
+  await expect(history).toContainText('A service that is no longer offered (Makati branch)');
+  await expect(history).toContainText('₱50.00, part of the consultation fee');
+  await scan(page);
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(history).toContainText('Same reservation fee as any visit');
+});
+
+test('a failed history does not hide the settings, and can be tried again', async ({ page }) => {
+  await setup(page);
+  let fail = true;
+  await page.route(HISTORY, (r) => (fail ? r.fulfill(refuse(500, 'SERVER_ERROR', 'Server Error')) : r.fallback()));
+  await open(page);
+  await expect(page.getByText('Something went wrong on our side. Please try again.')).toBeVisible();
+  await expect(scope(page)).toBeVisible();
+  await scan(page);
+  fail = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Nothing has been saved yet.')).toBeVisible();
+});
+
+for (const [status, code, shown] of [
+  [403, 'FORBIDDEN', 'You do not have access to the booking settings of this clinic.'],
+  [404, 'NOT_FOUND', 'Clinic not found.'],
+] as const) {
+  test(`${status} is explained and offers no retry`, async ({ page }) => {
+    await setup(page);
+    await page.route(LIST, (r) => r.fulfill(refuse(status, code, 'Refused.')));
+    await page.goto(PAGE);
+    await expect(page.getByText(shown)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+    await scan(page);
+  });
+}
+
+test('a failed load can be tried again', async ({ page }) => {
+  await setup(page);
+  let fail = true;
+  await page.route(LIST, (r) => (fail ? r.fulfill(refuse(500, 'SERVER_ERROR', 'Server Error')) : r.fallback()));
+  await page.goto(PAGE);
+  await expect(page.getByText('Something went wrong on our side. Please try again.')).toBeVisible({ timeout: 60_000 });
+  await scan(page);
+  fail = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText(EFFECT)).toBeVisible();
+});
+
+test('a clinic without a manager role gets no link', async ({ page }) => {
+  await mockApi(page, { roles: ['ADMIN'] });
+  await page.goto(`/clinics/${CLINIC_ID}`);
+  await expect(page.getByRole('heading', { name: 'Santos Family Clinic', level: 1 })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('link', { name: 'Booking settings' })).toHaveCount(0);
+});
