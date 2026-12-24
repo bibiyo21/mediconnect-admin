@@ -155,6 +155,8 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
   const block = useRef<HTMLDivElement>(null);
   const editButton = useRef<HTMLDivElement>(null);
   const wasEditing = useRef(false);
+  /** Goes up when the form closes, so a read that was asked for before then cannot open it again. */
+  const closed = useRef(0);
 
   // The keyboard goes back to "Edit" when the form it was in closes.
   useEffect(() => {
@@ -171,6 +173,7 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
     (await readPolicies(clinicId)).find((p) => p.scope_type === scope.type && p.scope_id === scope.id) ?? { ...policy, version: 0, effective_from: null, settings: NO_SETTINGS };
 
   const close = () => {
+    closed.current += 1;
     setEditing(null);
     setErrors({});
     setConflict(null);
@@ -180,8 +183,10 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
   /** After a 409: read what is saved now, keep the person's changes over it, and say what differs. */
   const compare = async (from: Editing) => {
     setConflict({ changes: null, failed: false });
+    const turn = closed.current;
     try {
       const latest = await read();
+      if (turn !== closed.current) return setCurrent(latest);
       const changes = changedGroups(from.base.settings, latest.settings).map((group) => ({
         group,
         was: describeSetting(group, from.base.settings, isMode),
@@ -192,7 +197,7 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
       setEditing({ base: latest, draft: rebaseDraft(from.base.settings, from.draft, latest.settings) });
       setConflict({ changes, failed: false });
     } catch {
-      setConflict({ changes: null, failed: true });
+      if (turn === closed.current) setConflict({ changes: null, failed: true });
     }
   };
 

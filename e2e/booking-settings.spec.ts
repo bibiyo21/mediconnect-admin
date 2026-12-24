@@ -220,6 +220,37 @@ test('a conflict whose saved settings cannot be read keeps the edits and can be 
   await expect(form(page).getByLabel('Reservation fee')).toHaveValue('NONE');
 });
 
+test('cancelling while the newer settings are being read leaves the form closed', async ({ page }) => {
+  const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let holdNext = false;
+  await page.route(LIST, async (r) => {
+    if (r.request().method() === 'PUT') {
+      server.current = [saved({ approval_mode: 'MANUAL' }, 2)];
+      holdNext = true;
+      return r.fulfill(refuse(409, 'CONCURRENT_MODIFICATION', 'Changed.'));
+    }
+    if (holdNext) {
+      holdNext = false;
+      await held;
+    }
+    return r.fallback();
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Reservation fee').selectOption('NONE');
+  await save(page);
+  await expect(page.getByText('Reading what they saved', { exact: false })).toBeVisible();
+  await form(page).getByRole('button', { name: 'Cancel' }).click();
+  const read = page.waitForResponse(LIST);
+  release();
+  await read;
+  await expect(page.getByRole('button', { name: 'Edit settings for Makati branch' })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(form(page)).toHaveCount(0);
+});
+
 test('no answer to a save: nothing is called saved, the fields are locked, and trying again repeats the same key', async ({ page }) => {
   const server = await setup(page);
   const keys: (string | undefined)[] = [];
