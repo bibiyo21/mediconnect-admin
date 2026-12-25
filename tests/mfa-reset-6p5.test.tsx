@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Answer as ResetAnswer } from '@/components/StaffMfaReset';
 import type { AdminUser } from '@/lib/api';
+import { anAccount, type Data, type Part } from './contract';
 
 /** 6P-5, console: the setup address after a staff reset, and a recent reset on a role request. Synthetic data only. */
 let answers: Record<string, unknown>;
@@ -9,11 +11,11 @@ let keys: (string | null)[];
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), usePathname: () => '/' }));
 
 const tick = () => new Promise((r) => setTimeout(r, 30));
-const user = { id: 'u9', roles: ['CLINIC_STAFF'] } as unknown as AdminUser;
+const user = ({ id: 'u9', roles: ['CLINIC_STAFF'] } satisfies Part<AdminUser>) as AdminUser;
 
 beforeEach(() => {
   keys = [];
-  answers = { 'GET /auth/me': { id: 'ana', roles: ['SUPER_ADMIN'] } };
+  answers = { 'GET /auth/me': anAccount({ id: 'ana', roles: ['SUPER_ADMIN'] }) satisfies Data<'/auth/me'> };
   document.cookie = 'XSRF-TOKEN=t';
   HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
   HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); };
@@ -49,7 +51,7 @@ it.each([
   ['javascript:alert(1)', null],
   [null, null],
 ])('the reset result says where to set it up again (%s)', async (setup_url, href) => {
-  answers['POST /admin/users/u9/mfa-reset'] = { status: 'RESET', request_id: null, setup_url };
+  answers['POST /admin/users/u9/mfa-reset'] = { status: 'RESET', setup_url } satisfies ResetAnswer; // the contract documents no body for this call, so: the type the screen reads
   await mount(async () => {
     const { StaffMfaReset } = await import('@/components/StaffMfaReset');
     return <StaffMfaReset user={user} onReset={() => undefined} />;
@@ -73,7 +75,7 @@ it.each([['2026-12-20T03:00:00Z', 1], [null, 0]])('a role request shows a recent
     id: 'r1', role: 'FINANCE_OFFICER', action: 'GRANT', status: 'PENDING', target: { id: 'u9', email: 'staff@example.test' }, requested_by: { id: 'u2', email: 'other@example.test' },
     request_reason: 'Ticket 43', expires_at: '2030-01-01T00:00:00Z', decided_by: null, decided_at: null, decision_reason: null, created_at: '2026-12-22T00:00:00Z',
     can_approve: true, can_reject: true, can_cancel: false, target_mfa_reset_at: at,
-  }];
+  }] satisfies Data<'/admin/role-grant-requests'>;
   await mount(async () => {
     const Page = (await import('@/app/(console)/role-requests/page')).default;
     return <Page />;

@@ -1,9 +1,10 @@
 import { ApiError } from '@/lib/api';
 import { acceptanceBody, EMPTY_ACCEPTANCE, changedFields, coverageBody, hmoMessage, mergeSummary, isRefusal, orNull, pickerOptions, rowErrors, type CoverageCheck } from '@/lib/hmos';
 import { describe, expect, it } from 'vitest';
+import { type Part } from './contract';
 
-const visit = { appointment: { id: 'a1', reference_code: 'MC-1', starts_at: '2027-01-12T02:00:00Z' }, walk_in: null } as unknown as CoverageCheck;
-const walkIn = { appointment: null, walk_in: { entry_id: 'e1', queue_number: 4 } } as unknown as CoverageCheck;
+const visit = { appointment: { id: 'a1', reference_code: 'MC-1', starts_at: '2027-01-12T02:00:00Z' }, walk_in: null } satisfies Part<CoverageCheck> as CoverageCheck;
+const walkIn = { appointment: null, walk_in: { entry_id: 'e1', queue_number: 4 } } satisfies Part<CoverageCheck> as CoverageCheck;
 
 describe('coverageBody', () => {
   it('names the visit time it answers, and keeps the LOA only with a confirmation', () => {

@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { anAccount, type Data } from './contract';
 
 /** review-6w10, console: the real session provider, API client and screens over a fake server. Synthetic data only. */
 type Reply = [number, unknown] | 'network';
-const ok = (data: unknown): Reply => [200, { success: true, data, meta: {} }];
+const ok = <T = never,>(data: NoInfer<T>): Reply => [200, { success: true, data, meta: {} }];
 const refuse = (status: number, code = 'SERVER_ERROR', errors = {}): Reply => [status, { success: false, message: 'Refused.', errors, code }];
 const DOWN = refuse(500);
-const me = (id: string) => ok({ id, roles: ['ADMIN'] });
+const me = (id: string) => ok<Data<'/auth/me'>>(anAccount({ id }));
 const MFA = refuse(401, 'MFA_REQUIRED');
 const OUT = refuse(401, 'UNAUTHENTICATED');
 
@@ -47,9 +48,9 @@ beforeEach(() => {
   csrf = async () => {};
   routes = {
     'GET /auth/me': MFA,
-    'POST /auth/mfa/totp/setup': ok({ secret: 'ABCDEFGH', otpauth_uri: 'otpauth://totp/x' }),
-    'POST /auth/mfa/totp/confirm': () => { routes['GET /auth/me'] = me('ana'); return Promise.resolve(ok({ recovery_codes: ['A1B2-C3D4'] })); },
-    'POST /auth/logout': ok(null),
+    'POST /auth/mfa/totp/setup': ok<Data<'/auth/mfa/totp/setup', 'post'>>({ secret: 'ABCDEFGH', otpauth_uri: 'otpauth://totp/x' }),
+    'POST /auth/mfa/totp/confirm': () => { routes['GET /auth/me'] = me('ana'); return Promise.resolve(ok<Data<'/auth/mfa/totp/confirm', 'post'>>({ recovery_codes: ['A1B2-C3D4'] })); },
+    'POST /auth/logout': ok<Data<'/auth/logout', 'post'>>({}),
   };
   document.cookie = 'XSRF-TOKEN=t';
   HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
@@ -123,7 +124,7 @@ describe('recovery codes and another person (m-2)', () => {
 
   it('when the check after them failed, drops them rather than guess whose session answers later', async () => {
     await setup('mfa');
-    routes['POST /auth/mfa/totp/confirm'] = () => { routes['GET /auth/me'] = DOWN; return Promise.resolve(ok({ recovery_codes: ['A1B2-C3D4'] })); };
+    routes['POST /auth/mfa/totp/confirm'] = () => { routes['GET /auth/me'] = DOWN; return Promise.resolve(ok<Data<'/auth/mfa/totp/confirm', 'post'>>({ recovery_codes: ['A1B2-C3D4'] })); };
     await showCodes();
     routes['GET /auth/me'] = me('ben');
     await comeBack();
@@ -149,7 +150,7 @@ describe('recovery codes and another person (m-2)', () => {
   it('takes the setup key with them: the next person gets their own', async () => {
     await setup('mfa');
     await showCodes();
-    routes['POST /auth/mfa/totp/setup'] = ok({ secret: 'ZZZZYYYY', otpauth_uri: 'otpauth://totp/y' });
+    routes['POST /auth/mfa/totp/setup'] = ok<Data<'/auth/mfa/totp/setup', 'post'>>({ secret: 'ZZZZYYYY', otpauth_uri: 'otpauth://totp/y' });
     routes['GET /auth/me'] = MFA;
     await comeBack();
     expect(screen.queryByLabelText('Setup key')).toBeNull();
@@ -203,7 +204,7 @@ describe('rules that had no test (m-5, n-5)', () => {
   it('forgets a held save once the same person is confirmed', async () => {
     let answer!: (reply: Reply) => void;
     routes['GET /auth/me'] = me('ana');
-    routes['POST /auth/change-password'] = ok(null);
+    routes['POST /auth/change-password'] = ok<Data<'/auth/change-password', 'post'>>({});
     const { MOVED_ACCOUNT } = await setup('password');
     type('Current password', 'synthetic-pass-1');
     type('New password', 'synthetic-pass-2');
@@ -262,7 +263,7 @@ describe('rules that had no test (m-5, n-5)', () => {
   });
 
   it('moves the keyboard to the result', async () => {
-    await save(ok(null));
+    await save(ok<Data<'/auth/change-password', 'post'>>({}));
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement?.textContent).toContain('Your password was changed.');
   });

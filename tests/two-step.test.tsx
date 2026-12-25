@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { anAccount, type Data } from './contract';
 
 /** 6P-4, console: new recovery codes and the password at two-step setup, over a fake server. Synthetic data only. */
 type Reply = [number, unknown] | 'network';
-const ok = (data: unknown): Reply => [200, { success: true, data, meta: {} }];
+const ok = <T = never,>(data: NoInfer<T>): Reply => [200, { success: true, data, meta: {} }];
 const refuse = (status: number, code = 'SERVER_ERROR', errors = {}): Reply => [status, { success: false, message: 'Refused.', errors, code }];
-const me = (id: string) => ok({ id, roles: ['ADMIN'] });
+const me = (id: string) => ok<Data<'/auth/me'>>(anAccount({ id }));
 const WRONG = refuse(422, 'VALIDATION_FAILED', { current_password: ['The password is incorrect.'] });
 
 let routes: Record<string, Reply | Reply[]>;
@@ -66,7 +67,7 @@ const make = async () => {
   type('Current password', 'synthetic-pass-1');
   await press('Make new recovery codes');
 };
-const NEW = ok({ recovery_codes: ['NEW1-NEW2'] });
+const NEW = ok<Data<'/auth/mfa/recovery-codes', 'post'>>({ recovery_codes: ['NEW1-NEW2'] });
 const LOST = /Recovery codes were closed before anyone confirmed/;
 
 describe('new recovery codes', () => {
@@ -74,7 +75,7 @@ describe('new recovery codes', () => {
 
   it('sends the password, asks for the step-up and shows the codes until they are saved', async () => {
     routes[ROUTE] = [refuse(401, 'STEP_UP_REQUIRED'), NEW];
-    routes['POST /auth/mfa/step-up'] = ok({});
+    routes['POST /auth/mfa/step-up'] = ok<Data<'/auth/mfa/step-up', 'post'>>({ step_up_expires_at: '2027-01-01T00:10:00Z' });
     const { leavePage } = await setup('codes');
     await make();
     expect(codes()).toBeNull();
@@ -116,7 +117,7 @@ describe('new recovery codes', () => {
 
 describe('the current password at two-step setup', () => {
   it('shows no key before the password was accepted', async () => {
-    routes = { 'GET /auth/me': refuse(401, 'MFA_REQUIRED'), 'POST /auth/mfa/totp/setup': [WRONG, ok({ secret: 'ABCDEFGH', otpauth_uri: 'otpauth://totp/x' })] };
+    routes = { 'GET /auth/me': refuse(401, 'MFA_REQUIRED'), 'POST /auth/mfa/totp/setup': [WRONG, ok<Data<'/auth/mfa/totp/setup', 'post'>>({ secret: 'ABCDEFGH', otpauth_uri: 'otpauth://totp/x' })] };
     await setup('mfa');
     expect(calls.map((c) => c.route)).not.toContain('POST /auth/mfa/totp/setup');
     type('Current password', 'wrong-pass-1');

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { formatReported, hasNoUsableAmount, isSetAside, statusOf, PROOF_MAX_BYTES, refundName, refundWhy, scanProblem, whyNotDecidable, ACTION_REFUSALS, REFUND_REASONS, STATUS, reviewOf, type Refund } from '../src/lib/refunds';
 import { outsideAmount } from '../src/lib/reports';
+import { type Part } from './contract';
 
 const refund = (extra: Partial<Refund> = {}) =>
-  ({ reason_code: 'SERVICE_ISSUE', system_note: null, amount: { amount: 45_000, currency: 'PHP' }, ...extra }) as Refund;
+  ({ reason_code: 'SERVICE_ISSUE', system_note: null, amount: { amount: 45_000, currency: 'PHP' }, ...extra } satisfies Part<Refund>) as Refund;
 
 describe('money set aside for Finance', () => {
   it('words why it was set aside, and a cancelled payment has a label', () => {
@@ -74,7 +75,7 @@ describe('review 6P-9, client findings', () => {
   const idle = { status: 'CLOSED' as const, available_actions: [], actions: [] };
 
   const twice = (returns_on_their_way: number | undefined, outside_books: typeof peso | null = peso) =>
-    reviewOf({ review_reason: 'RETURNED_TWICE', outside_books, provider_reported: null, returns_on_their_way, status: 'SUCCEEDED', available_actions: ['HANDLED_OUTSIDE'], actions: [] } as unknown as Refund)!.text;
+    reviewOf({ review_reason: 'RETURNED_TWICE', outside_books, provider_reported: null, returns_on_their_way, status: 'SUCCEEDED', available_actions: ['HANDLED_OUTSIDE'], actions: [] } satisfies Part<Refund> as unknown as Refund)!.text;
 
   it('M-3 (6P-10): settle only when nothing is on its way; a missing count also waits', () => {
     for (const text of [twice(1), twice(2), twice(1, null), twice(undefined)]) {
@@ -124,7 +125,7 @@ describe('review 6P-11 n-5: "settle the rest" for someone connected to the money
 
   it('says nothing about it when something else explains the missing button', () => {
     expect(text({ available_actions: ['HANDLED_OUTSIDE'] })).not.toContain(OTHER);
-    expect(text({ actions: [{ status: 'PENDING' }] as Refund['actions'] })).not.toContain(OTHER);
+    expect(text({ actions: [{ status: 'PENDING' } satisfies Part<Refund['actions'][number]> as Refund['actions'][number]] })).not.toContain(OTHER);
     expect(text({ returns_on_their_way: 1 })).not.toContain(OTHER);
     expect(text({ status: 'FAILED' })).not.toContain(OTHER);
   });

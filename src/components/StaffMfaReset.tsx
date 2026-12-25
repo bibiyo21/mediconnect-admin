@@ -8,7 +8,7 @@ import { api, ApiError, fieldError, StepUpCancelled, unwrap, userMessage, type A
 import { useGuardedWrite } from '@/lib/useGuardedWrite';
 
 type Done = 'RESET' | 'PENDING_SECOND_APPROVAL';
-type Answer = { status: Done; setup_url?: string | null };
+export type Answer = { status: Done; setup_url?: string | null };
 
 /** Only a web address is linked; anything else counts as no address. */
 function webAddress(value: string | null | undefined): string | null {

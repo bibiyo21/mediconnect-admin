@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Data, type Part } from './contract';
 
 /** The API is told which account each request is meant for (review-6w8 M-1). */
 let sent: { method: string; path: string; account: string | null }[];
@@ -6,7 +7,7 @@ let reply: () => Response;
 
 async function setup() {
   sent = [];
-  reply = () => Response.json({ success: true, data: { id: 'x' } });
+  reply = () => Response.json({ success: true, data: { id: 'x' } satisfies Part<Data<'/admin/clinics', 'post'>> });
   vi.stubGlobal('document', { cookie: 'XSRF-TOKEN=t' });
   vi.stubGlobal('fetch', async (input: Request | string) => {
     if (typeof input === 'string') return new Response(null, { status: 204 });

@@ -1,13 +1,14 @@
 import { ApiError } from '@/lib/api';
 import { canComplete, completeRefusalText, noShowRefusalText } from '@/lib/appointments';
 import { describe, expect, it } from 'vitest';
+import { type Schema } from './contract';
 
 const refusal = (status: number, code: string, errors: Record<string, string[]> = {}) => new ApiError(status, { message: 'm', code, errors });
 
 describe('canComplete', () => {
   it('shows the action only when the API offers it', () => {
     expect(canComplete({ allowed_actions: ['check_in', 'no_show'] })).toBe(false);
-    expect(canComplete({ allowed_actions: ['no_show', 'complete'] as never })).toBe(true);
+    expect(canComplete({ allowed_actions: ['no_show', 'complete'] satisfies Schema<'AppointmentDetailResource'>['allowed_actions'] })).toBe(true);
     expect(canComplete({ allowed_actions: [] })).toBe(false);
     expect(canComplete(null)).toBe(false);
   });

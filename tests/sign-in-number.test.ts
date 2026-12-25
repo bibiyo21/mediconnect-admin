@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Data, type Part } from './contract';
 
 /** One person's form is never sent as the next person, and a late answer never reaches them (review-6w7 m-6). */
 let posts: number;
@@ -12,7 +13,7 @@ async function setup(holdPath: string) {
     if (typeof input !== 'string' && input.method === 'POST') posts += 1;
     if (url.includes(holdPath)) await new Promise<void>((resolve) => { release = resolve; });
     if (url.includes('csrf-cookie')) return new Response(null, { status: 204 });
-    return Response.json({ success: true, data: { id: 'new' } }, { status: 201 });
+    return Response.json({ success: true, data: { id: 'new' } satisfies Part<Data<'/admin/clinics', 'post'>> }, { status: 201 });
   });
   return import('@/lib/api');
 }

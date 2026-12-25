@@ -1,16 +1,17 @@
 import { ApiError } from '@mediconnect/api-client';
 import { describe, expect, it } from 'vitest';
-import { answerRefusal, countText, timeLeft, waitingNow } from '@/lib/approvals';
+import { answerRefusal, countText, timeLeft, waitingNow, type AwaitingAnswer } from '@/lib/approvals';
+import { type Part } from './contract';
 
 /** Clinic approval: which bookings wait, the time left and what a refusal says. Synthetic data only. */
 const NOW = Date.parse('2027-01-10T00:00:00Z');
 const refused = (status: number, code: string, reason?: string, current?: string) =>
-  new ApiError(status, { message: 'x', code, reason_code: reason, errors: current ? { current_status: [current] } : {} } as never);
+  new ApiError(status, { message: 'x', code, reason_code: reason, errors: current ? { current_status: [current] } : {} });
 const context = { startsAt: '2027-01-11T01:00:00Z', now: NOW, retried: false };
 
 /** An answer of GET /appointments/awaiting-answer, with rows when `deadlines` are given. */
 const found = (count: number, nearest: string | null, deadlines?: string[]) =>
-  ({ count, nearest_confirm_by: nearest, ...(deadlines ? { appointments: deadlines.map((confirm_by, i) => ({ id: String(i), confirm_by })) } : {}) }) as never;
+  ({ count, nearest_confirm_by: nearest, ...(deadlines ? { appointments: deadlines.map((confirm_by, i) => ({ id: String(i), confirm_by })) } : {}) } satisfies Part<AwaitingAnswer>) as AwaitingAnswer;
 const LATER = '2027-01-12T00:00:00Z';
 const PASSED = '2027-01-09T23:59:59Z';
 

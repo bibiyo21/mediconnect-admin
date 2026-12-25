@@ -2,13 +2,14 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { anAccount, type Data } from './contract';
 
 /** review-6w9, console: the real session provider and API client over a fake server. Synthetic data only. */
 type Reply = [number, unknown] | 'network';
-const ok = (data: unknown): Reply => [200, { success: true, data, meta: {} }];
+const ok = <T = never,>(data: NoInfer<T>): Reply => [200, { success: true, data, meta: {} }];
 const refuse = (status: number, code = 'SERVER_ERROR'): Reply => [status, { success: false, message: 'Refused.', errors: {}, code }];
 const DOWN = refuse(500);
-const me = (id: string) => ok({ id, roles: ['ADMIN'] });
+const me = (id: string) => ok<Data<'/auth/me'>>(anAccount({ id }));
 const MFA = refuse(401, 'MFA_REQUIRED');
 
 let routes: Record<string, Reply | (() => Promise<Reply>)>;
@@ -41,7 +42,7 @@ const covered = () => screen.queryByText('Checking your sign-in') !== null;
 
 beforeEach(() => {
   calls = [];
-  routes = { 'GET /auth/me': me('ana'), 'POST /auth/logout': ok(null), 'GET /admin/specialties': ok([]) };
+  routes = { 'GET /auth/me': me('ana'), 'POST /auth/logout': ok<Data<'/auth/logout', 'post'>>({}), 'GET /admin/specialties': ok<Data<'/admin/specialties'>>([]) };
   document.cookie = 'XSRF-TOKEN=t';
   // jsdom has no modal dialogs.
   HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
@@ -150,7 +151,7 @@ describe('the keyboard after the cover (n-1)', () => {
 describe('the unread count (backend b223883)', () => {
   it('is read from its own address', async () => {
     await setup();
-    routes['GET /notifications/unread-count'] = ok({ unread_count: 3 });
+    routes['GET /notifications/unread-count'] = ok<Data<'/notifications/unread-count'>>({ unread_count: 3 });
     const { fetchUnreadCount } = await import('@/lib/notifications');
     expect(await fetchUnreadCount(new AbortController().signal)).toBe(3);
   });
@@ -168,7 +169,7 @@ describe('changing the password in the console', () => {
   };
 
   it('says the other devices were signed out', async () => {
-    routes['POST /auth/change-password'] = ok(null);
+    routes['POST /auth/change-password'] = ok<Data<'/auth/change-password', 'post'>>({});
     await submit();
     expect(screen.getByText('Your password was changed. Your other devices were signed out.')).toBeTruthy();
   });
