@@ -325,7 +325,7 @@ test('recovery codes go when somebody else signs in, and the page says how to ge
   expect(await axeViolations(page)).toEqual([]);
 
   // Another person in this browser, with no message between the windows: the next focus check finds them.
-  await page.route('**/api/v1/auth/me', (r) => r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': 'http://localhost:3001', 'Access-Control-Allow-Credentials': 'true' }, json: { success: true, data: { id: '01a1ec01-0000-7000-8000-00000000b0ff', email: 'other@example.test', roles: ['ADMIN'] }, meta: {} } }));
+  await page.route('**/api/v1/auth/me', (r) => r.fulfill({ status: 200, json: { success: true, data: { id: '01a1ec01-0000-7000-8000-00000000b0ff', email: 'other@example.test', roles: ['ADMIN'] }, meta: {} } }));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('Recovery codes were closed before anyone confirmed')).toBeVisible();
   await expect(page.getByRole('list', { name: 'Recovery codes' })).toHaveCount(0);
