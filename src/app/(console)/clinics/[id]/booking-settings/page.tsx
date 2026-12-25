@@ -250,6 +250,9 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
   const set = (change: Partial<Draft>) => setEditing((e) => (e ? { ...e, draft: { ...e.draft, ...change } } : e));
   const headingId = `scope-${scope.id}`;
 
+  // The form is rebuilt from what is read after a 409, so anything typed meanwhile would be lost.
+  const reading = conflict !== null && conflict.changes === null && !conflict.failed;
+
   return (
     <div className="doc" role="group" aria-labelledby={headingId} ref={block}>
       <div className="doc__head">
@@ -260,7 +263,7 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
       {editing ? (
         <>
           {conflict ? <ConflictNotice conflict={conflict} onRetry={() => void compare(editing)} onDiscard={discard} /> : null}
-          <WriteForm write={write} label={`Booking settings for ${name}`} submitLabel="Save settings" onSubmit={submit}
+          <WriteForm write={write} label={`Booking settings for ${name}`} submitLabel="Save settings" locked={reading} onSubmit={submit}
             onCancel={(unknown) => { close(); if (unknown) void check(); }}>
             <Fields draft={editing.draft} set={set} isMode={isMode} saved={editing.base.settings}
               error={(field, api) => errors[field] ?? fieldError(write.error, api)} />

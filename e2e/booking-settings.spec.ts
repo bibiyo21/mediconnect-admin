@@ -220,6 +220,42 @@ test('a conflict whose saved settings cannot be read keeps the edits and can be 
   await expect(form(page).getByLabel('Reservation fee')).toHaveValue('NONE');
 });
 
+test('the fields are locked while the newer settings are being read, so nothing typed is lost; Cancel stays usable', async ({ page }) => {
+  const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let holdNext = false;
+  await page.route(LIST, async (r) => {
+    if (r.request().method() === 'PUT') {
+      server.current = [saved({ approval_mode: 'MANUAL' }, 2)];
+      holdNext = true;
+      return r.fulfill(refuse(409, 'CONCURRENT_MODIFICATION', 'Changed.'));
+    }
+    if (holdNext) {
+      holdNext = false;
+      await held;
+    }
+    return r.fallback();
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Reservation fee').selectOption('FIXED');
+  await form(page).getByLabel('Fee amount (PHP)').fill('200');
+  await save(page);
+  await expect(page.getByText('Reading what they saved', { exact: false })).toBeVisible();
+  for (const label of ['Booking confirmation', 'Pay at the clinic', 'Cash', 'When the patient cancels', 'Reservation fee', 'Fee amount (PHP)', 'Follow-up visits']) {
+    await expect(form(page).getByLabel(label, { exact: true })).toBeDisabled();
+  }
+  await expect(form(page).getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  await expect(form(page).getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  await scan(page);
+  release();
+  await expect(page.getByRole('list', { name: 'Changed by someone else' })).toContainText('Booking confirmation');
+  await expect(form(page).getByLabel('Fee amount (PHP)')).toBeEnabled();
+  await expect(form(page).getByLabel('Fee amount (PHP)')).toHaveValue('200');
+  await expect(form(page).getByRole('button', { name: 'Save settings' })).toBeEnabled();
+});
+
 test('cancelling while the newer settings are being read leaves the form closed', async ({ page }) => {
   const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
   let release!: () => void;
