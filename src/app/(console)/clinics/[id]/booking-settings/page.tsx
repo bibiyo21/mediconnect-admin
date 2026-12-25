@@ -68,6 +68,7 @@ export default function BookingSettingsPage() {
       name,
       timezone,
       active: location?.status !== 'INACTIVE',
+      notSetUp: modes.some((m) => m.clinic_location_id === p.scope_id && m.service_mode_id === null),
       services: modes.filter((m) => m.clinic_location_id === p.scope_id && m.service_mode_id !== null).map((m) => ({
         scope: { type: 'SERVICE_MODE', id: m.service_mode_id! } as Scope,
         name: `${doctor(m.doctor_profile_id)} · ${m.service_name}`,
@@ -106,10 +107,11 @@ export default function BookingSettingsPage() {
             {l.active ? null : <Badge>Inactive</Badge>}
           </div>
           <ScopeSettings clinicId={id} scope={{ type: 'CLINIC_LOCATION', id: l.policy.scope_id }} title="Whole location" name={l.name} timezone={l.timezone} policy={l.policy} onSaved={saved} />
-          {l.services.length === 0 ? <p className="muted">No doctor’s service here has a booking mode yet, so there is nothing to set per service.</p> : null}
+          {l.services.length === 0 ? <p className="muted">No doctor’s service here is set up for booking yet, so there is nothing to set per service.</p> : null}
           {l.services.map((s) => (
             <ScopeSettings key={s.scope.id} clinicId={id} scope={s.scope} title={s.name} name={`${s.name} at ${l.name}`} timezone={s.timezone} policy={policyOf(s.scope, l.policy.scope_id)} onSaved={saved} />
           ))}
+          {l.services.length > 0 && l.notSetUp ? <p className="muted">Services that are not set up for booking yet are not listed.</p> : null}
         </section>
       ))}
       <History clinicId={id} saves={saves} nameOf={nameOf} members={clinic.members} />
@@ -133,7 +135,7 @@ interface Editing {
   draft: Draft;
 }
 
-/** Someone else saved first. `changes` is null until the newly saved settings have been read. */
+/** Saved somewhere else first. `changes` is null until the newly saved settings have been read. */
 type Conflict = { changes: { group: Group; was: string; now: string; mine: boolean }[] | null; failed: boolean };
 
 function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved }: {
@@ -186,6 +188,8 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
     const turn = closed.current;
     try {
       const latest = await read();
+      // The history then names who saved the other change.
+      onSaved();
       if (turn !== closed.current) return setCurrent(latest);
       if (isExtraCharge(latest.settings)) {
         setCurrent(latest);
@@ -296,19 +300,19 @@ function ConflictNotice({ conflict, onRetry, onDiscard }: { conflict: Conflict; 
     return (
       <Notice tone="error">
         <div className="stack">
-          <span>Someone else saved these settings while you were editing, so yours were not saved. We could not read theirs. Your changes are still in the form.</span>
+          <span>These settings were saved somewhere else while you were editing, so yours were not saved. We could not read the saved settings. Your changes are still in the form.</span>
           <Button type="button" variant="secondary" onClick={onRetry}>Read the saved settings</Button>
         </div>
       </Notice>
     );
   }
-  if (!conflict.changes) return <Notice tone="warning">Someone else saved these settings. Reading what they saved…</Notice>;
+  if (!conflict.changes) return <Notice tone="warning">These settings were saved somewhere else. Reading the saved settings…</Notice>;
   return (
     <Notice tone="warning">
       <div className="stack">
-        <span>Someone else saved these settings while you were editing, so yours were not saved. Your changes are still in the form; the rest now shows what is saved. Check, then save again.</span>
+        <span>These settings were saved somewhere else while you were editing, so yours were not saved. Your changes are still in the form; the rest now shows what is saved. Check, then save again.</span>
         {conflict.changes.length === 0 ? <span>The settings shown here did not change.</span> : (
-          <ul className="plain-list" aria-label="Changed by someone else">
+          <ul className="plain-list" aria-label="Changed since you started editing">
             {conflict.changes.map((c) => (
               <li key={c.group}><strong>{groupLabel(c.group)}</strong>: now “{c.now}” (was “{c.was}”).{c.mine ? ' You changed this too; the form shows yours.' : ''}</li>
             ))}
@@ -328,7 +332,7 @@ function Fields({ draft, set, isMode, saved, error }: {
   saved: Settings;
   error: (field: keyof Draft, apiName: string) => string | undefined;
 }) {
-  const unset = <option value="">{isMode ? 'Same as the location' : 'Not set'}</option>;
+  const unset = <option value="">{isMode ? 'Same as the location' : 'Not set (standard)'}</option>;
   const hasFee = draft.feeType === 'FIXED' || draft.feeType === 'PERCENT';
   const followup = draft.followRule === 'REDUCED' || draft.followRule === 'WAIVED';
   const deskError = error('desk', 'desk_methods');
@@ -357,7 +361,8 @@ function Fields({ draft, set, isMode, saved, error }: {
         ))}
       </fieldset>
       {deskError ? <p id="desk-error" className="field__error" role="alert">{deskError}</p> : null}
-      <p className="muted small">Tick none to leave it {isMode ? 'the same as the location' : 'not set'}.</p>
+      <p className="muted small">Tick none to leave it {isMode ? 'the same as the location' : 'not set (standard)'}.</p>
+      {draft.payAtClinic === 'false' ? <p className="muted small">Not used where patients pay online.</p> : null}
       <SelectField label="When the patient cancels" value={draft.cancel} onChange={(e) => set({ cancel: e.target.value })} error={error('cancel', 'cancellation_rule')}>
         {unset}
         <option value="FREE">The reservation fee is returned</option>
@@ -399,7 +404,7 @@ function Fields({ draft, set, isMode, saved, error }: {
           {draft.followRule === 'REDUCED' ? (
             <TextField label="A follow-up pays (% of the reservation fee)" inputMode="decimal" value={draft.followPercent} onChange={(e) => set({ followPercent: e.target.value })} error={error('followPercent', 'followup_basis_points')} />
           ) : null}
-          <SelectField label="Which visits count" value={draft.followApplies} onChange={(e) => set({ followApplies: e.target.value })} error={error('followApplies', 'followup_applies_to')}>
+          <SelectField label="This applies when the new booking is for" value={draft.followApplies} onChange={(e) => set({ followApplies: e.target.value })} error={error('followApplies', 'followup_applies_to')}>
             <option value="">Choose</option>
             <option value="FOLLOW_UP_SERVICES">Follow-up services only</option>
             <option value="ANY_SERVICE">Any service</option>
@@ -448,9 +453,11 @@ function History({ clinicId, saves, nameOf, members }: { clinicId: string; saves
                   <li key={`${v.scope_id}-${v.version}`} className="doc">
                     <p className="doc__title">{scope.name}</p>
                     <p className="muted small">{formatDateTime(v.effective_from, scope.timezone)} · {who(v.changed_by)}</p>
-                    <dl className="details">
-                      {groupsOf(v.changed).map((g) => <Row key={g} group={g} value={describeSetting(g, v.settings, isMode)} />)}
-                    </dl>
+                    {groupsOf(v.changed).length === 0 ? <p>Other settings changed</p> : (
+                      <dl className="details">
+                        {groupsOf(v.changed).map((g) => <Row key={g} group={g} value={describeSetting(g, v.settings, isMode)} />)}
+                      </dl>
+                    )}
                   </li>
                 );
               })}

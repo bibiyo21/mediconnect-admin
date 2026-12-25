@@ -55,7 +55,12 @@ const form = (page: Page) => page.getByRole('form', { name: 'Booking settings fo
 const save = (page: Page) => form(page).getByRole('button', { name: 'Save settings' }).click();
 async function scan(page: Page) {
   await expectNoHorizontalScroll(page);
-  expect(await axeViolations(page)).toEqual([]);
+  // From the top: a control scrolled under the sticky header is measured by axe as crowded by the header's links.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme });
+    expect(await axeViolations(page), colorScheme).toEqual([]);
+  }
 }
 
 test('the manager reaches it from the clinic, sees loading, then every location and service with nothing saved yet', async ({ page }) => {
@@ -72,8 +77,9 @@ test('the manager reaches it from the clinic, sees loading, then every location 
   await expect(page.getByText('not used yet')).toBeVisible();
   await expect(page.getByText('After that, where nothing is set: no reservation fee, bookings are confirmed automatically, and patients can pay at the clinic or online.')).toBeVisible();
   await expect(scope(page)).toContainText('Never saved');
-  await expect(scope(page)).toContainText('Not set');
+  await expect(scope(page)).toContainText('Not set (standard)');
   await expect(scope(page, 'Dr. Ana Reyes · Consultation')).toContainText('Same as the location');
+  await expect(page.getByText('not listed')).toHaveCount(0);
   await expect(page.getByText('Nothing has been saved yet.')).toBeVisible();
   await scan(page);
 });
@@ -95,7 +101,7 @@ test('saving sends centavos and basis points with a key, keeps focus, and the hi
   await expect(form(page).getByText('never an extra charge')).toBeVisible();
   await form(page).getByLabel('Follow-up visits').selectOption('REDUCED');
   await form(page).getByLabel('A follow-up pays (% of the reservation fee)').fill('12.5');
-  await form(page).getByLabel('Which visits count').selectOption('FOLLOW_UP_SERVICES');
+  await form(page).getByLabel('This applies when the new booking is for').selectOption('FOLLOW_UP_SERVICES');
   await form(page).getByLabel('The earlier visit was with').selectOption('DOCTOR');
   await form(page).getByLabel('Within how many days (optional)').fill('30');
   await scan(page);
@@ -110,7 +116,7 @@ test('saving sends centavos and basis points with a key, keeps focus, and the hi
     followup_rule: 'REDUCED', followup_basis_points: 1250, followup_applies_to: 'FOLLOW_UP_SERVICES', followup_scope: 'DOCTOR', followup_window_days: 30,
   });
   await expect(scope(page)).toContainText('₱1,250.50, part of the consultation fee');
-  await expect(scope(page)).toContainText('12.5% of the reservation fee for follow-up services, after a visit with the same doctor, within 30 days');
+  await expect(scope(page)).toContainText('Pays 12.5% of the reservation fee, for follow-up services, if the patient had a visit with the same doctor, within 30 days');
   const history = page.getByRole('list', { name: 'Changes' });
   await expect(history).toContainText('Makati branch');
   await expect(history).toContainText('You');
@@ -141,7 +147,7 @@ test('wrong amounts are said at the field and nothing is sent; the server’s re
   const amount = form(page).getByLabel('Fee amount (PHP)');
   await expect(amount).toHaveAttribute('aria-invalid', 'true');
   await expect(amount).toBeFocused();
-  await expect(form(page).getByText('Choose which visits count.')).toBeVisible();
+  await expect(form(page).getByText('Choose which bookings this applies to.')).toBeVisible();
   await expect(form(page).getByText('Choose where the earlier visit was.')).toBeVisible();
   expect(server.puts).toHaveLength(0);
   await scan(page);
@@ -164,10 +170,15 @@ test('someone else saved first: what changed is shown, the edits stay, and savin
     return r.fulfill(refuse(409, 'CONCURRENT_MODIFICATION', 'These settings were changed by someone else (now version 2). Reload them and try again.'));
   });
   await open(page);
+  await expect(page.getByText('Nothing has been saved yet.')).toBeVisible();
+  server.history = [version({ version: 2, changed_by: null, changed: ['pay_at_clinic'], settings: { ...none, pay_at_clinic: false } })];
   await edit(page);
   await form(page).getByLabel('Reservation fee').selectOption('NONE');
   await save(page);
-  const changes = page.getByRole('list', { name: 'Changed by someone else' });
+  await expect(page.getByRole('list', { name: 'Changes' })).toContainText('MediConnect');
+  await expect(page.getByText('These settings were saved somewhere else while you were editing', { exact: false })).toBeVisible();
+  await expect(page.getByText('Someone else')).toHaveCount(0);
+  const changes = page.getByRole('list', { name: 'Changed since you started editing' });
   await expect(changes).toContainText('Booking confirmation: now “The clinic approves each booking” (was “Confirmed automatically”).');
   await expect(changes).toContainText('Pay at the clinic');
   await expect(form(page).getByLabel('Reservation fee')).toHaveValue('NONE');
@@ -193,7 +204,7 @@ test('after a conflict the person can drop their edits and see what is saved', a
   await page.getByRole('button', { name: 'Drop my changes and show the saved settings' }).click();
   await expect(form(page).getByLabel('Booking confirmation')).toHaveValue('MANUAL');
   await expect(form(page).getByLabel('Booking confirmation')).toBeFocused();
-  await expect(page.getByRole('list', { name: 'Changed by someone else' })).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Changed since you started editing' })).toHaveCount(0);
 });
 
 test('a conflict whose saved settings cannot be read keeps the edits and can be read again', async ({ page }) => {
@@ -214,11 +225,11 @@ test('a conflict whose saved settings cannot be read keeps the edits and can be 
   await edit(page);
   await form(page).getByLabel('Reservation fee').selectOption('NONE');
   await save(page);
-  await expect(page.getByText('We could not read theirs.', { exact: false })).toBeVisible();
+  await expect(page.getByText('We could not read the saved settings.', { exact: false })).toBeVisible();
   await expect(form(page).getByLabel('Reservation fee')).toHaveValue('NONE');
   await scan(page);
   await page.getByRole('button', { name: 'Read the saved settings' }).click();
-  await expect(page.getByRole('list', { name: 'Changed by someone else' })).toContainText('Booking confirmation');
+  await expect(page.getByRole('list', { name: 'Changed since you started editing' })).toContainText('Booking confirmation');
   await expect(form(page).getByLabel('Reservation fee')).toHaveValue('NONE');
 });
 
@@ -244,7 +255,7 @@ test('the fields are locked while the newer settings are being read, so nothing 
   await form(page).getByLabel('Reservation fee').selectOption('FIXED');
   await form(page).getByLabel('Fee amount (PHP)').fill('200');
   await save(page);
-  await expect(page.getByText('Reading what they saved', { exact: false })).toBeVisible();
+  await expect(page.getByText('Reading the saved settings', { exact: false })).toBeVisible();
   for (const label of ['Booking confirmation', 'Pay at the clinic', 'Cash', 'When the patient cancels', 'Reservation fee', 'Fee amount (PHP)', 'Follow-up visits']) {
     await expect(form(page).getByLabel(label, { exact: true })).toBeDisabled();
   }
@@ -252,7 +263,7 @@ test('the fields are locked while the newer settings are being read, so nothing 
   await expect(form(page).getByRole('button', { name: 'Cancel' })).toBeEnabled();
   await scan(page);
   release();
-  await expect(page.getByRole('list', { name: 'Changed by someone else' })).toContainText('Booking confirmation');
+  await expect(page.getByRole('list', { name: 'Changed since you started editing' })).toContainText('Booking confirmation');
   await expect(form(page).getByLabel('Fee amount (PHP)')).toBeEnabled();
   await expect(form(page).getByLabel('Fee amount (PHP)')).toHaveValue('200');
   await expect(form(page).getByRole('button', { name: 'Save settings' })).toBeEnabled();
@@ -279,7 +290,7 @@ test('cancelling while the newer settings are being read leaves the form closed'
   await edit(page);
   await form(page).getByLabel('Reservation fee').selectOption('NONE');
   await save(page);
-  await expect(page.getByText('Reading what they saved', { exact: false })).toBeVisible();
+  await expect(page.getByText('Reading the saved settings', { exact: false })).toBeVisible();
   await form(page).getByRole('button', { name: 'Cancel' }).click();
   const read = page.waitForResponse(LIST);
   release();
@@ -406,6 +417,28 @@ test('an extra charge saved while the form is open closes it, so it cannot be sa
   await expect(scope(page)).toContainText(REFUSED);
   await expect(form(page)).toHaveCount(0);
   await scan(page);
+});
+
+test('desk methods say when they are not used, services not set up for booking are mentioned, and a version with other changes is not empty', async ({ page }) => {
+  await setup(page);
+  const mode = (id: string | null, name: string) => ({ doctor_service_id: name, doctor_profile_id: 'dp1', service_name: name, consultation_type: 'IN_PERSON', clinic_location_id: LOCATION, location_name: 'Makati branch', service_mode: id ? 'APPOINTMENT' : null, service_mode_id: id, effective_from: null });
+  let modes = [mode('mode1', 'Consultation'), mode(null, 'Check-up')];
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/service-modes$/, (r) => r.fulfill(answer(modes)));
+  await page.route(HISTORY, (r) => r.fulfill(paged([version({ changed: [] })])));
+  await open(page);
+  await expect(page.getByText('Services that are not set up for booking yet are not listed.')).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Changes' })).toContainText('Other settings changed');
+  await edit(page);
+  const unused = form(page).getByText('Not used where patients pay online.');
+  await expect(unused).toHaveCount(0);
+  await form(page).getByLabel('Pay at the clinic').selectOption('false');
+  await expect(unused).toBeVisible();
+  await scan(page);
+
+  modes = [mode(null, 'Check-up')];
+  await page.reload();
+  await expect(page.getByText('No doctor’s service here is set up for booking yet, so there is nothing to set per service.')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('not listed')).toHaveCount(0);
 });
 
 test('a deadline that was already set is shown and can be kept, not made', async ({ page }) => {

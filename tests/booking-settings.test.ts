@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedGroups, describeSetting, draftFrom, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, type Settings } from '@/lib/booking-settings';
+import { changedGroups, describeSetting, draftFrom, editedGroup, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, type Settings } from '@/lib/booking-settings';
 
 /** Clinic booking settings: what is typed, what is sent and what is shown. Synthetic data only. */
 const scope = { type: 'CLINIC_LOCATION', id: 'loc1' } as const;
@@ -69,16 +69,23 @@ describe('what is sent', () => {
 describe('words', () => {
   const words = (key: Parameters<typeof describeSetting>[0], over: Partial<Settings>, mode = false) => describeSetting(key, settings(over), mode);
   it('says what is not set, per level', () => {
-    expect(words('approval', {})).toBe('Not set');
+    expect(words('approval', {})).toBe('Not set (standard)');
     expect(words('approval', {}, true)).toBe('Same as the location');
   });
   it('says each rule', () => {
     expect(words('fee', { reservation_fee_type: 'FIXED', reservation_fee_amount: 123450 })).toBe('₱1,234.50, part of the consultation fee');
-    expect(words('fee', { reservation_fee_type: 'PERCENT', reservation_fee_basis_points: 1250 })).toBe('12.5% of the consultation fee, part of it');
+    expect(words('fee', { reservation_fee_type: 'PERCENT', reservation_fee_basis_points: 1250 })).toBe('12.5% of the consultation fee (not an extra charge)');
     expect(words('cancellation', { cancellation_rule: 'DEADLINE', free_cancellation_hours: 24 })).toBe('Free until 24 hours before the visit');
     expect(words('followup', { followup_rule: 'WAIVED', followup_applies_to: 'FOLLOW_UP_SERVICES', followup_scope: 'CLINIC', followup_window_days: 1 }))
-      .toBe('No reservation fee for follow-up services, after a visit with any doctor at this clinic, within 1 day');
+      .toBe('Pays no reservation fee, for follow-up services, if the patient had a visit with any doctor at this clinic, within 1 day');
+    expect(words('followup', { followup_rule: 'REDUCED', followup_basis_points: 5000, followup_applies_to: 'ANY_SERVICE', followup_scope: 'DOCTOR' }))
+      .toBe('Pays 50% of the reservation fee, for any service, if the patient had a visit with the same doctor');
     expect(words('desk', { desk_methods: ['CASH', 'BANK_TRANSFER'] })).toBe('Cash, Bank transfer');
+  });
+  it('says that desk methods are not used where patients pay online', () => {
+    expect(words('desk', { desk_methods: ['CASH'], pay_at_clinic: false })).toBe('Cash (not used where patients pay online)');
+    expect(words('desk', { pay_at_clinic: false })).toBe('Not used where patients pay online');
+    expect(words('desk', { desk_methods: ['CASH'], pay_at_clinic: true })).toBe('Cash');
   });
   it('calls a fee that is not deductible an extra charge', () => {
     expect(words('fee', { reservation_fee_type: 'FIXED', reservation_fee_amount: 5000, reservation_fee_deductible: false })).toBe('₱50.00, an extra charge set up by MediConnect');
@@ -92,6 +99,23 @@ describe('when someone else saved first', () => {
 
   it('names what changed', () => {
     expect(changedGroups(base, latest)).toEqual(['approval', 'payAtClinic', 'fee']);
+  });
+
+  it('does not count as an edit what would be sent the same', () => {
+    // Switched to a percentage, something typed there, and switched back.
+    for (const draft of [draftWith({ feeAmount: '50', feePercent: '10' }, base), draftWith({ feeAmount: '50.0' }, base)]) {
+      expect(editedGroup(base, draft, 'fee')).toBe(false);
+      expect(rebaseDraft(base, draft, latest)).toMatchObject({ feeType: 'PERCENT', feePercent: '10', feeAmount: '' });
+    }
+    const followed = settings({ followup_rule: 'STANDARD' });
+    expect(editedGroup(followed, draftWith({ followPercent: '10', followDays: '7', followScope: 'CLINIC' }, followed), 'followup')).toBe(false);
+    const desk = settings({ desk_methods: ['CARD', 'CASH'] });
+    expect(editedGroup(desk, draftWith({ desk: ['CASH', 'CARD'] }, desk), 'desk')).toBe(false);
+  });
+
+  it('still counts a real change, also one the API would refuse', () => {
+    for (const feeAmount of ['75', '', 'x']) expect(editedGroup(base, draftWith({ feeAmount }, base), 'fee')).toBe(true);
+    expect(editedGroup(base, draftWith({ feeType: 'NONE' }, base), 'fee')).toBe(true);
   });
 
   it('keeps what the person changed and takes the saved value for the rest, a fee as one', () => {

@@ -94,7 +94,7 @@ export function toRequest(draft: Draft, scope: Scope, expectedVersion: number): 
   if (draft.followRule === 'REDUCED') body.followup_basis_points = percent('followPercent');
   if (draft.followRule === 'REDUCED' || draft.followRule === 'WAIVED') {
     if (draft.followApplies) body.followup_applies_to = draft.followApplies as 'ANY_SERVICE';
-    else errors.followApplies = 'Choose which visits count.';
+    else errors.followApplies = 'Choose which bookings this applies to.';
     if (draft.followScope) body.followup_scope = draft.followScope as 'DOCTOR';
     else errors.followScope = 'Choose where the earlier visit was.';
     const days = draft.followDays.trim();
@@ -128,9 +128,26 @@ export const changedGroups = (before: Settings, after: Settings) => GROUP_KEYS.f
 /** The groups of the history's changed setting names. */
 export const groupsOf = (names: string[]) => GROUP_KEYS.filter((g) => GROUPS[g].fields.some((f) => names.includes(f)));
 
-export const editedGroup = (base: Settings, draft: Draft, group: Group) => GROUPS[group].draft.some((f) => !same(draftFrom(base)[f], draft[f]));
+/** What a save would carry for a group: fields the choice leaves out do not count. A value the API would refuse is kept as typed. */
+function wouldSend(d: Draft, group: Group): unknown {
+  switch (group) {
+    case 'desk':
+      return [...d.desk].sort();
+    case 'fee':
+      return [d.feeType, d.feeType === 'FIXED' ? parseAmount(d.feeAmount) ?? d.feeAmount : null, d.feeType === 'PERCENT' ? parsePercent(d.feePercent) ?? d.feePercent : null];
+    case 'followup': {
+      const reduced = d.followRule === 'REDUCED';
+      return [d.followRule, reduced ? parsePercent(d.followPercent) ?? d.followPercent : null,
+        reduced || d.followRule === 'WAIVED' ? [d.followApplies, d.followScope, d.followDays.trim()] : null];
+    }
+    default:
+      return GROUPS[group].draft.map((f) => d[f]);
+  }
+}
 
-/** The form after someone else saved: what the person changed stays, everything else shows the newly saved value. */
+export const editedGroup = (base: Settings, draft: Draft, group: Group) => !same(wouldSend(draftFrom(base), group), wouldSend(draft, group));
+
+/** The form after a save made somewhere else: what the person changed stays, everything else shows the newly saved value. */
 export function rebaseDraft(base: Settings, draft: Draft, latest: Settings): Draft {
   const next = draftFrom(latest);
   for (const group of GROUP_KEYS) {
@@ -145,14 +162,17 @@ export const isExtraCharge = (s: Settings) => s.reservation_fee_deductible === f
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function describeSetting(group: Group, s: Settings, isMode: boolean): string {
-  const unset = isMode ? 'Same as the location' : 'Not set';
+  const unset = isMode ? 'Same as the location' : 'Not set (standard)';
   switch (group) {
     case 'approval':
       return s.approval_mode === null ? unset : s.approval_mode === 'MANUAL' ? 'The clinic approves each booking' : 'Confirmed automatically';
     case 'payAtClinic':
       return s.pay_at_clinic === null ? unset : s.pay_at_clinic ? 'Yes, patients can pay at the clinic' : 'No, patients pay online';
-    case 'desk':
-      return s.desk_methods === null ? unset : s.desk_methods.map((m) => DESK_METHODS[m as keyof typeof DESK_METHODS] ?? m).join(', ');
+    case 'desk': {
+      const methods = s.desk_methods?.map((m) => DESK_METHODS[m as keyof typeof DESK_METHODS] ?? m).join(', ');
+      if (s.pay_at_clinic === false) return methods ? `${methods} (not used where patients pay online)` : 'Not used where patients pay online';
+      return methods ?? unset;
+    }
     case 'cancellation':
       if (s.cancellation_rule === null) return unset;
       if (s.cancellation_rule === 'DEADLINE') {
@@ -166,16 +186,17 @@ export function describeSetting(group: Group, s: Settings, isMode: boolean): str
         return `${amount}, ${isExtraCharge(s) ? 'an extra charge set up by MediConnect' : 'part of the consultation fee'}`;
       }
       if (s.reservation_fee_type === 'PERCENT') {
-        return `${percentText(s.reservation_fee_basis_points ?? 0)}% of the consultation fee, ${isExtraCharge(s) ? 'an extra charge set up by MediConnect' : 'part of it'}`;
+        const share = `${percentText(s.reservation_fee_basis_points ?? 0)}% of the consultation fee`;
+        return isExtraCharge(s) ? `${share}, an extra charge set up by MediConnect` : `${share} (not an extra charge)`;
       }
       return 'No reservation fee';
     case 'followup': {
       if (s.followup_rule === null) return unset;
       if (s.followup_rule === 'STANDARD') return 'Same reservation fee as any visit';
-      const pays = s.followup_rule === 'WAIVED' ? 'No reservation fee' : `${percentText(s.followup_basis_points ?? 0)}% of the reservation fee`;
+      const pays = s.followup_rule === 'WAIVED' ? 'Pays no reservation fee' : `Pays ${percentText(s.followup_basis_points ?? 0)}% of the reservation fee`;
       const visits = s.followup_applies_to === 'ANY_SERVICE' ? 'for any service' : 'for follow-up services';
-      const earlier = s.followup_scope === 'CLINIC' ? 'after a visit with any doctor at this clinic' : 'after a visit with the same doctor';
-      return `${pays} ${visits}, ${earlier}${s.followup_window_days === null ? '' : `, within ${plural(s.followup_window_days, 'day')}`}`;
+      const earlier = s.followup_scope === 'CLINIC' ? 'if the patient had a visit with any doctor at this clinic' : 'if the patient had a visit with the same doctor';
+      return `${pays}, ${visits}, ${earlier}${s.followup_window_days === null ? '' : `, within ${plural(s.followup_window_days, 'day')}`}`;
     }
   }
 }
