@@ -336,3 +336,25 @@ test('recovery codes go when somebody else signs in, and the page says how to ge
   await expectNoHorizontalScroll(page);
   expect(await axeViolations(page)).toEqual([]);
 });
+
+test('settings: a long setting name wraps, so Edit stays inside its card at 320 px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await mockApi(page);
+  const key = 'appointments.pending_payment_expiry_minutes_override';
+  await page.route(/\/api\/v1\/admin\/settings$/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [{ key, value: 'a_very_long_setting_value_without_any_space_in_it', updated_by: null, updated_at: null }], meta: {}, message: null }) }));
+  await page.goto('/settings');
+  const edit = page.getByRole('button', { name: `Edit ${key}` });
+  await expect(edit).toBeVisible({ timeout: 60_000 });
+  const past = await edit.evaluate((el) => {
+    const card = el.closest('.card')!;
+    return el.getBoundingClientRect().right - (card.getBoundingClientRect().right - parseFloat(getComputedStyle(card).paddingRight));
+  });
+  expect(past).toBeLessThanOrEqual(0.5);
+  await expectNoHorizontalScroll(page);
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme });
+    // Buttons fade their background when the scheme changes; a colour measured halfway belongs to neither scheme.
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((x) => x instanceof CSSTransition).map((x) => x.finished)));
+    expect(await axeViolations(page), colorScheme).toEqual([]);
+  }
+});
