@@ -1,10 +1,15 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { APPOINTMENT_ID, appointment, axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+import { type Data } from '../tests/contract';
 
 const PROPOSE_URL = /\/appointments\/[^/]+\/reschedule-proposals$/;
 const LIST_URL = /\/api\/v1\/appointments(\?.*)?$/;
 
 const json = (status: number, body: unknown) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+/** A made-up success, with its type: `ok<Data<'/path'>>(...)`. */
+const ok = <T = never,>(data: NoInfer<T>, meta: object = {}) => json(200, { success: true, data, meta, message: null });
+type Detail = Data<'/appointments/{id}'>;
+const booked: Detail = { ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: null, allowed_actions: [], coverage: null, clinic_payment: null };
 const error = (status: number, code: string, message = 'x') => json(status, { success: false, message, errors: {}, code, request_id: null });
 
 async function openDetail(page: Page) {
@@ -65,7 +70,7 @@ test('list: paging, empty and error states', async ({ page }) => {
     if (mode === 'fail') return r.fulfill(error(500, 'SERVER_ERROR'));
     const cursor = new URL(r.request().url()).searchParams.get('cursor');
     const rows = mode === 'empty' ? [] : [{ ...appointment, patient: { id: 'p', first_name: cursor ? 'Second' : 'First', last_name: 'Page' } }];
-    return r.fulfill(json(200, { success: true, data: rows, meta: { next_cursor: mode === 'paged' && !cursor ? 'next1' : null }, message: null }));
+    return r.fulfill(ok<Data<'/appointments'>>(rows, { next_cursor: mode === 'paged' && !cursor ? 'next1' : null }));
   });
   await page.goto('/appointments');
   await expect(page.getByText('Something went wrong on our side')).toBeVisible({ timeout: 60_000 });
@@ -170,7 +175,7 @@ test('a busy time keeps the dialog; the next try is a new request', async ({ pag
 
 test('no open times, and an appointment outside your clinic', async ({ page }) => {
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
-  await page.route(/\/availability(\?.*)?$/, (r) => r.fulfill(json(200, { success: true, data: [], meta: {}, message: null })));
+  await page.route(/\/availability(\?.*)?$/, (r) => r.fulfill(ok<Data<'/doctors/{doctorId}/availability'>>([])));
   await page.goto(`/appointments/${APPOINTMENT_ID}`);
   await expect(page.getByText('No open times for this service')).toBeVisible({ timeout: 60_000 });
   await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => r.fulfill(error(404, 'NOT_FOUND', 'Appointment not found.')));
@@ -192,8 +197,8 @@ test('an unanswered proposal is settled once a read shows it', async ({ page }) 
   const dialog = await review(page);
   await dialog.getByRole('button', { name: 'Send proposal' }).click();
   await expect(dialog).toContainText('We do not know');
-  const reschedule_proposal = { id: 'p1', proposed_by: 'CLINIC', starts_at: '2027-01-12T02:00:00Z', ends_at: '2027-01-12T02:20:00Z', expires_at: '2027-01-10T01:00:00Z', free_cancel_until_if_accepted: null };
-  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => r.fulfill(json(200, { success: true, data: { ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal, allowed_actions: ['withdraw_reschedule'] }, meta: {}, message: null })));
+  const reschedule_proposal: Detail['reschedule_proposal'] = { id: 'p1', proposed_by: 'CLINIC', starts_at: '2027-01-12T02:00:00Z', ends_at: '2027-01-12T02:20:00Z', expires_at: '2027-01-10T01:00:00Z', free_cancel_until_if_accepted: null };
+  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => r.fulfill(ok<Detail>({ ...booked, reschedule_proposal, allowed_actions: ['withdraw_reschedule'] })));
   await dialog.getByRole('button', { name: 'Close and check' }).click();
   await expect(page.getByText('Checked: a proposal for that time')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Try proposal again' })).toHaveCount(0);
@@ -201,14 +206,14 @@ test('an unanswered proposal is settled once a read shows it', async ({ page }) 
 });
 
 test('an unanswered withdrawal is settled once a read shows the proposal gone', async ({ page }) => {
-  let current: Record<string, unknown> | null = {
+  let current: Detail['reschedule_proposal'] = {
     id: 'p1', proposed_by: 'CLINIC', starts_at: '2027-01-12T02:00:00Z', ends_at: '2027-01-12T02:20:00Z', expires_at: '2027-01-10T01:00:00Z', free_cancel_until_if_accepted: null,
   };
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
-  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => r.fulfill(json(200, { success: true, data: {
-    ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: current,
+  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => r.fulfill(ok<Detail>({
+    ...booked, reschedule_proposal: current,
     allowed_actions: [current ? 'withdraw_reschedule' : 'propose_reschedule'],
-  }, meta: {}, message: null })));
+  })));
   // The withdrawal is applied on the server, but the answer never arrives.
   await page.route(/\/reschedule-proposals\/[^/]+\/withdraw$/, (r) => { current = null; return r.abort('connectionreset'); });
   await page.goto(`/appointments/${APPOINTMENT_ID}`);
@@ -238,7 +243,7 @@ test('a location filter with no rows says you only see the locations you are ass
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
   await page.route(LIST_URL, (r) => {
     const atLocation = new URL(r.request().url()).searchParams.has('clinic_location_id');
-    return r.fulfill(json(200, { success: true, data: atLocation ? [] : [appointment], meta: { next_cursor: null }, message: null }));
+    return r.fulfill(ok<Data<'/appointments'>>(atLocation ? [] : [appointment], { next_cursor: null }));
   });
   await page.goto('/appointments');
   await expect(page.getByRole('region', { name: 'Appointments table' })).toContainText('Testa Patient', { timeout: 60_000 });
@@ -284,7 +289,7 @@ for (const c of [
 
 const DESK_URL = /\/appointments\/[^/]+\/(check-in|no-show)$/;
 const DETAIL_URL = /\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/;
-const detailWith = (status: string, allowed_actions: string[]) => json(200, { success: true, data: { ...appointment, status, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: null, allowed_actions }, meta: {}, message: null });
+const detailWith = (status: Detail['status'], allowed_actions: Detail['allowed_actions']) => ok<Detail>({ ...booked, status, allowed_actions });
 
 test('check in, then no-show after confirming', async ({ page }) => {
   await openDetail(page);
@@ -376,8 +381,8 @@ for (const c of [
 }
 
 for (const c of [
-  { action: 'Check in', status: 'CHECKED_IN', text: 'Checked: this patient is now checked in.' },
-  { action: 'Mark as no-show', status: 'NO_SHOW', text: 'Checked: this appointment is now marked as no-show.' },
+  { action: 'Check in', status: 'CHECKED_IN' as const, text: 'Checked: this patient is now checked in.' },
+  { action: 'Mark as no-show', status: 'NO_SHOW' as const, text: 'Checked: this appointment is now marked as no-show.' },
 ]) {
   test(`${c.action}: an unanswered request is settled once a read shows it`, async ({ page }) => {
     await openDetail(page);
@@ -397,7 +402,7 @@ const COMPLETE_URL = /\/api\/v1\/appointments\/[^/]+\/complete$/;
 
 /** A checked-in visit the API lets this user complete; the mock answers each completion with `answer`. */
 async function openCompletable(page: Page, answer: (calls: number) => { status: number; contentType: string; body: string } | 'apply') {
-  let status = 'CHECKED_IN';
+  let status: Detail['status'] = 'CHECKED_IN';
   let calls = 0;
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
   await page.route(DETAIL_URL, (r) => r.fulfill(detailWith(status, status === 'CHECKED_IN' ? ['no_show', 'complete'] : [])));
@@ -405,11 +410,11 @@ async function openCompletable(page: Page, answer: (calls: number) => { status: 
     const a = answer(++calls);
     if (a !== 'apply') return r.fulfill(a);
     status = 'COMPLETED';
-    return r.fulfill(json(200, { success: true, data: { ...appointment, status }, meta: {}, message: null }));
+    return r.fulfill(ok<Data<'/appointments/{id}/complete', 'post'>>({ ...booked, status }));
   });
   await page.goto(`/appointments/${APPOINTMENT_ID}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Appointment MC-TEST01' })).toBeVisible({ timeout: 60_000 });
-  return { setStatus: (s: string) => { status = s; } };
+  return { setStatus: (s: Detail['status']) => { status = s; } };
 }
 
 async function sendComplete(page: Page) {

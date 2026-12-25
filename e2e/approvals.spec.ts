@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request, type Route } from '@playwright/test';
 import { APPOINTMENT_ID, appointment, axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+import { anAccount, type Data } from '../tests/contract';
 
 /** Clinic approval (booking fees increment 6): what waits, until when, and the answer. Synthetic data only. */
 const LIST = /\/api\/v1\/appointments(\?.*)?$/;
@@ -8,7 +9,8 @@ const DETAIL = /\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/;
 const ANSWER = /\/api\/v1\/appointments\/[^/]+\/(approve|decline)$/;
 
 const body = (status: number, data: object) => ({ status, contentType: 'application/json', body: JSON.stringify(data) });
-const answer = (data: unknown, meta: object = {}) => body(200, { success: true, data, meta, message: null });
+/** A made-up success, with its type: `answer<Data<'/path'>>(...)`. */
+const answer = <T = never,>(data: NoInfer<T>, meta: object = {}) => body(200, { success: true, data, meta, message: null });
 const refuse = (status: number, code: string, reason?: string, current?: string) =>
   body(status, { success: false, message: 'x', code, ...(reason ? { reason_code: reason } : {}), errors: current ? { current_status: [current] } : {}, request_id: null });
 
@@ -17,10 +19,11 @@ const dated = (response: ReturnType<typeof body>) => ({ ...response, headers: { 
 
 const clinics = (n: number) => Array.from({ length: n }, (_, i) => ({
   id: i === 0 ? appointment.location.clinic_id : `01a1ec01-0000-7000-8000-0000000cc0${String(i).padStart(2, '0')}`, name: `Clinic ${i + 1}`, slug: `clinic-${i + 1}`,
+  status: 'ACTIVE', organization: { id: 'o1', name: 'Santos Medical Group', organization_type: 'CLINIC_GROUP' }, location_count: 1, cities: ['Makati'],
 }));
 
 /** The person works at these clinics. */
-const withClinics = (page: Page, n: number) => page.route('**/api/v1/me/clinics', (r) => r.fulfill(answer(clinics(n))));
+const withClinics = (page: Page, n: number) => page.route('**/api/v1/me/clinics', (r) => r.fulfill(answer<Data<'/me/clinics'>>(clinics(n))));
 
 /** `rows` of each question about what waits: '0' for the numbers only, null when the bookings are wanted too. */
 function questions(page: Page) {
@@ -37,7 +40,7 @@ const goTo = async (page: Page, link: string, heading: string) => {
 /** 5 hours 20 minutes from now, and a little more so the minutes do not tick over while the page loads. */
 const later = (ms = (5 * 60 + 20) * 60_000 + 55_000) => new Date(Date.now() + ms).toISOString();
 
-type Booking = Record<string, unknown> & { status: string };
+type Booking = Data<'/appointments/{id}'>;
 
 interface Server {
   booking: Booking;
@@ -54,20 +57,21 @@ function awaiting(server: Server, url: string) {
   const all = [server.booking, ...server.others].filter((b) => b.status === 'PENDING_CONFIRMATION' && Date.parse(b.confirm_by as string) > Date.now());
   const nearest = all.length ? all.map((b) => b.confirm_by as string).sort()[0] : null;
   const rows = new URL(url).searchParams.get('rows') === '0' ? {} : { appointments: all.slice(0, 20) };
-  return answer({ count: Math.min(all.length, 100), nearest_confirm_by: nearest, ...rows });
+  return answer<Data<'/appointments/awaiting-answer'>>({ count: Math.min(all.length, 100), nearest_confirm_by: nearest, ...rows });
 }
 
 /** More bookings that wait, each with a later deadline than the one before. */
-const more = (n: number, over: (i: number) => Record<string, unknown> = () => ({})): Booking[] => Array.from({ length: n }, (_, i) => ({
+const more = (n: number, over: (i: number) => Partial<Booking> = () => ({})): Booking[] => Array.from({ length: n }, (_, i) => ({
   ...appointment, id: `01a1ef01-0000-7000-8000-000000b${String(i).padStart(5, '0')}`, reference_code: `MC-W${String(i).padStart(3, '0')}`,
-  status: 'PENDING_CONFIRMATION', confirm_by: later((6 * 60 + i) * 60_000), needs_rescheduling: false, ...over(i),
+  status: 'PENDING_CONFIRMATION', confirm_by: later((6 * 60 + i) * 60_000), needs_rescheduling: false,
+  history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: null, allowed_actions: [], coverage: null, clinic_payment: null, ...over(i),
 }));
 
-async function setup(page: Page, over: Record<string, unknown> = {}, roles = ['CLINIC_STAFF']) {
+async function setup(page: Page, over: Partial<Booking> = {}, roles = ['CLINIC_STAFF']) {
   const server: Server = {
     booking: {
       ...appointment, status: 'PENDING_CONFIRMATION', confirm_by: later(), needs_rescheduling: false, history: [], doctor_service_mode_id: 'mode1',
-      reschedule_proposal: null, allowed_actions: ['cancel', 'approve', 'decline'], ...over,
+      reschedule_proposal: null, allowed_actions: ['cancel', 'approve', 'decline'], coverage: null, clinic_payment: null, ...over,
     },
     others: [], reads: 0, sent: [], reply: null,
   };
@@ -75,15 +79,15 @@ async function setup(page: Page, over: Record<string, unknown> = {}, roles = ['C
   await page.route(LIST, (r) => {
     const wanted = new URL(r.request().url()).searchParams.get('status');
     const rows = !wanted || wanted === server.booking.status ? [server.booking] : [];
-    return r.fulfill(answer(rows, { next_cursor: null }));
+    return r.fulfill(answer<Data<'/appointments'>>(rows, { next_cursor: null }));
   });
-  await page.route(DETAIL, (r) => { server.reads += 1; return r.fulfill(answer(server.booking)); });
+  await page.route(DETAIL, (r) => { server.reads += 1; return r.fulfill(answer<Booking>(server.booking)); });
   await page.route(AWAITING, (r) => r.fulfill(awaiting(server, r.request().url())));
   await page.route(ANSWER, (r) => {
     server.sent.push({ url: r.request().url(), key: r.request().headers()['idempotency-key'] });
     if (server.reply) return server.reply(r);
     apply(server, r.request());
-    return r.fulfill(answer(server.booking));
+    return r.fulfill(answer<Booking>(server.booking));
   });
   return server;
 }
@@ -220,7 +224,7 @@ test('approving asks first, says a new time is still needed, sends once and clea
   const server = await setup(page, { needs_rescheduling: true });
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  server.reply = async (r) => { await held; apply(server, r.request()); await r.fulfill(answer(server.booking)); };
+  server.reply = async (r) => { await held; apply(server, r.request()); await r.fulfill(answer<Booking>(server.booking)); };
   await openBooking(page);
   await expect(card(page)).toContainText('5 hours 20 minutes left');
   await expect(card(page)).toContainText('This visit needs a new time');
@@ -302,7 +306,7 @@ test('no answer to a decline that was saved: the read settles it and nothing is 
   expect(server.sent).toHaveLength(1);
 });
 
-const refusals: { name: string; reply: ReturnType<typeof refuse>; over?: Record<string, unknown>; text: string }[] = [
+const refusals: { name: string; reply: ReturnType<typeof refuse>; over?: Partial<Booking>; text: string }[] = [
   { name: 'already answered', reply: refuse(409, 'INVALID_STATE_TRANSITION', 'not_waiting_approval', 'CONFIRMED'), text: 'This booking had already been answered or cancelled: it is now confirmed. Your request changed nothing.' },
   { name: 'too late', reply: refuse(409, 'INVALID_STATE_TRANSITION', 'approval_deadline_passed', 'PENDING_CONFIRMATION'), over: { starts_at: '2030-01-11T01:00:00Z' }, text: 'Too late: the time to answer has passed, so the booking expires and the time is released.' },
   { name: 'visit started', reply: refuse(409, 'INVALID_STATE_TRANSITION', 'approval_deadline_passed', 'PENDING_CONFIRMATION'), over: { starts_at: '2020-01-11T01:00:00Z' }, text: 'Too late: the visit time has already started' },
@@ -415,7 +419,7 @@ for (const [clock, offset] of [['fast', 3_600_000], ['slow', -3_600_000]] as con
     const inHalfAnHour = later(30 * 60_000);
     const server = await setup(page, { confirm_by: later(40 * 60_000 + 55_000), starts_at: inHalfAnHour });
     await page.route(AWAITING, (r) => r.fulfill(dated(awaiting(server, r.request().url()))));
-    await page.route(DETAIL, (r) => r.fulfill(dated(answer(server.booking))));
+    await page.route(DETAIL, (r) => r.fulfill(dated(answer<Booking>(server.booking))));
     // Numbers only: the nearest deadline is judged by the server's clock too.
     await page.goto('/notifications');
     await expect(nav(page)).toHaveText('Appointments (1 to answer)', { timeout: 60_000 });
@@ -532,15 +536,15 @@ test('another account signing in during an answer never sees the earlier count, 
   await expect(nav(page)).toHaveText('Appointments (1 to answer)');
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  server.reply = async (r) => { await held; apply(server, r.request()); await r.fulfill(answer(server.booking)).catch(() => {}); };
+  server.reply = async (r) => { await held; apply(server, r.request()); await r.fulfill(answer<Booking>(server.booking)).catch(() => {}); };
   await approveButton(page).click();
   await page.getByRole('button', { name: 'Approve booking' }).click();
   await expect.poll(() => server.sent.length).toBe(1);
   const before = asked.length;
 
-  await page.route(AWAITING, (r) => r.fulfill(answer({ count: 0, nearest_confirm_by: null })));
+  await page.route(AWAITING, (r) => r.fulfill(answer<Data<'/appointments/awaiting-answer'>>({ count: 0, nearest_confirm_by: null })));
   await page.route(DETAIL, (r) => r.fulfill(refuse(404, 'NOT_FOUND')));
-  await page.route('**/api/v1/auth/me', (r) => r.fulfill(answer({ id: '01a1ec01-0000-7000-8000-00000000b0ff', email: 'other@example.test', roles: ['CLINIC_STAFF'] })));
+  await page.route('**/api/v1/auth/me', (r) => r.fulfill(answer<Data<'/auth/me'>>(anAccount({ id: '01a1ec01-0000-7000-8000-00000000b0ff', email: 'other@example.test', roles: ['CLINIC_STAFF'] }))));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('other@example.test')).toBeVisible();
   await expect.poll(() => asked.length).toBeGreaterThan(before);

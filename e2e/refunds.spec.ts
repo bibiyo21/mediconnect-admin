@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll, mockApi, refunds } from './helpers';
+import { type Data, type Schema } from '../tests/contract';
 
 const FIRST = 'Approve ₱500.00 refund (0fd001)';
 const REASON = 'Cancelled inside the free window';
@@ -177,8 +178,8 @@ test('an unanswered decision is dropped once a list shows the refund decided', a
   await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => {
     if (!decidedElsewhere) return r.fallback();
     const approved = new URL(r.request().url()).searchParams.get('status') === 'APPROVED';
-    const data = approved ? [{ ...refunds[0], status: 'APPROVED', can_decide: false }] : [];
-    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data, meta: { page: 1, per_page: 25, total: data.length, last_page: 1 }, message: null }) });
+    const data: Refund[] = approved ? [{ ...refunds[0], status: 'APPROVED', can_decide: false }] : [];
+    return r.fulfill(answer<Refunds>(data, { page: 1, per_page: 25, total: data.length, last_page: 1 }));
   });
   await page.route(APPROVE_URL, (r) => r.abort('connectionreset'));
   const dialog = await approve(page);
@@ -204,8 +205,8 @@ test('a direct visit without the permission shows why and offers no actions', as
 
 test('cancellation times follow the clinic time zone', async ({ page }) => {
   await mockApi(page, { roles: ['FINANCE_OFFICER'] });
-  const row = { ...refunds[0], cancellation: { cancelled_by: 'CLINIC', reason: 'CLINIC_CLOSED', cancelled_at: '2026-12-01T02:00:00Z', starts_at: '2026-12-05T01:00:00Z', timezone: 'Asia/Tokyo', refund_eligibility: 'FULL' } };
-  await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [row], meta: { page: 1, per_page: 25, total: 1, last_page: 1 }, message: null }) }));
+  const row: Refund = { ...refunds[0], cancellation: { cancelled_by: 'CLINIC', reason: 'CLINIC_CLOSED', cancelled_at: '2026-12-01T02:00:00Z', starts_at: '2026-12-05T01:00:00Z', timezone: 'Asia/Tokyo', refund_eligibility: 'FULL' } };
+  await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => r.fulfill(answer<Refunds>([row], { page: 1, per_page: 25, total: 1, last_page: 1 })));
   await page.goto('/refunds');
   const card = page.getByRole('region', { name: '₱500.00 refund (0fd001)' });
   await expect(card).toContainText('10:00', { timeout: 60_000 }); // 01:00Z in Tokyo
@@ -214,7 +215,7 @@ test('cancellation times follow the clinic time zone', async ({ page }) => {
 
 test('a refund that fails straight after approval is reported as failed', async ({ page }) => {
   await open(page);
-  await page.route(APPROVE_URL, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { ...refunds[0], status: 'FAILED', can_decide: false }, meta: {}, message: null }) }));
+  await page.route(APPROVE_URL, (r) => r.fulfill(answer<Decided>({ ...refunds[0], status: 'FAILED', can_decide: false })));
   await approve(page);
   await expect(page.getByText('the refund failed')).toBeVisible();
 });
@@ -253,7 +254,10 @@ test('Refunds is in the navigation only for roles that may approve', async ({ pa
 
 // Money set aside for Finance (D-10d): a wrong amount or a second charge.
 const peso = (amount: number) => ({ amount, currency: 'PHP' });
-const setAside = (extra: object) => ({ ...refunds[0], reason_code: 'SERVICE_ISSUE', cancellation: null, requested_by: null, ...extra });
+type Refund = Schema<'RefundResource'>;
+type Refunds = Data<'/admin/refunds'>;
+type Decided = Data<'/admin/refunds/{refundId}/approve', 'post'>;
+const setAside = (extra: Partial<Refund>): Refund => ({ ...refunds[0], reason_code: 'SERVICE_ISSUE', cancellation: null, requested_by: null, ...extra });
 const WRONG = setAside({ system_note: 'AMOUNT_MISMATCH', amount: peso(45_000), captured_amount: peso(45_000), expected_amount: peso(50_000) });
 const SECOND = setAside({ id: '01a1ee01-0000-7000-8000-0000000fd004', system_note: 'DUPLICATE_PAYMENT' });
 const ZERO = setAside({ id: '01a1ee01-0000-7000-8000-0000000fd005', system_note: 'AMOUNT_MISMATCH', amount: peso(0), captured_amount: peso(0), expected_amount: peso(50_000), can_decide: false });
@@ -261,11 +265,11 @@ const CANCELLED = setAside({ id: '01a1ee01-0000-7000-8000-0000000fd006', system_
 
 async function openSetAside(page: Page) {
   await mockApi(page, { roles: ['FINANCE_OFFICER'], stepUpFirst: true });
-  let rows: Record<string, unknown>[] = [WRONG, SECOND, ZERO, CANCELLED];
+  let rows: Refund[] = [WRONG, SECOND, ZERO, CANCELLED];
   await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => {
     const status = new URL(r.request().url()).searchParams.get('status') ?? 'REQUESTED';
     const data = rows.filter((x) => x.status === status);
-    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data, meta: { page: 1, per_page: 25, total: data.length, last_page: 1 }, message: null }) });
+    return r.fulfill(answer<Refunds>(data, { page: 1, per_page: 25, total: data.length, last_page: 1 }));
   });
   // Stands in for the decision: only the step-up refusal comes first, then the server's answer.
   let steppedUp = false;
@@ -273,9 +277,9 @@ async function openSetAside(page: Page) {
     if (!steppedUp) { steppedUp = true; return r.fulfill(error(403, 'STEP_UP_REQUIRED')); }
     const [, id, action] = r.request().url().match(/refunds\/([^/]+)\/(approve|reject)$/)!;
     const { reason } = r.request().postDataJSON() as { reason: string };
-    const updated = { ...rows.find((x) => x.id === id)!, decision_note: reason, ...(action === 'approve' ? { status: 'APPROVED', can_decide: false } : { needs_review_at: '2026-12-23T03:00:00Z' }) };
-    rows = rows.map((x) => ((x as { id: string }).id === id ? updated : x));
-    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: updated, meta: {}, message: null }) });
+    const updated: Refund = { ...rows.find((x) => x.id === id)!, decision_note: reason, ...(action === 'approve' ? { status: 'APPROVED' as const, can_decide: false } : { needs_review_at: '2026-12-23T03:00:00Z' }) };
+    rows = rows.map((x) => (x.id === id ? updated : x));
+    return r.fulfill(answer<Decided>(updated));
   });
   await page.goto('/refunds');
   await expect(page.getByRole('button', { name: 'Approve ₱450.00 refund (0fd001)' })).toBeVisible({ timeout: 60_000 });
@@ -342,23 +346,25 @@ test('a refund of a cancelled payment has its own label', async ({ page }) => {
 });
 
 // Two-person actions (D-10e, D-10f).
-const request = (extra: object = {}) => ({
+type Action = Refund['actions'][number];
+const request = (extra: Partial<Action> = {}): Action => ({
   id: '01a1ee01-0000-7000-8000-00000000d001', action: 'MANUAL_RETURN', status: 'PENDING', reason: 'Sent by bank after the refusal', method: 'BANK_TRANSFER', reference: 'REF-SYNTH-1',
-  returned_on: '2026-12-20', proof_scan_status: 'CLEAN', requested_by: '01a1ee01-0000-7000-8000-00000000c009', requested_at: '2026-12-21T02:00:00Z', decided_by: null, decided_at: null, decision_note: null, can_approve: true, can_reject: true, ...extra,
+  returned_on: '2026-12-20', proof_scan_status: 'CLEAN', requested_by: '01a1ee01-0000-7000-8000-00000000c009', requested_at: '2026-12-21T02:00:00Z', decided_by: null, decided_at: null, decision_note: null, can_approve: true, can_reject: true, provider_reported: null, ...extra,
 });
 const REFUSED = setAside({ id: '01a1ee01-0000-7000-8000-0000000fd007', system_note: 'DUPLICATE_PAYMENT', status: 'FAILED', can_decide: false, available_actions: ['RESEND', 'MANUAL_RETURN'] });
-const EMPTY_ENTRY = { ...ZERO, available_actions: ['CLOSE'] };
-const answer = (data: unknown, meta: object = {}) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data, meta, message: null }) });
+const EMPTY_ENTRY: Refund = { ...ZERO, available_actions: ['CLOSE'] };
+/** A made-up success, with its type: `answer<Data<'/path'>>(...)`. */
+const answer = <T = never,>(data: NoInfer<T>, meta: object = {}) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data, meta, message: null }) });
 const conflict = (reason_code: string, message = 'x') => ({ status: 409, contentType: 'application/json', body: JSON.stringify({ success: false, message, errors: {}, code: 'INVALID_STATE_TRANSITION', reason_code, request_id: null }) });
 
-async function openActions(page: Page, rows: Record<string, unknown>[]) {
+async function openActions(page: Page, rows: Refund[]) {
   await mockApi(page, { roles: ['FINANCE_OFFICER'] });
   const state = { rows, reads: 0 };
   await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => {
     state.reads += 1;
     const status = new URL(r.request().url()).searchParams.get('status') ?? 'REQUESTED';
     const data = state.rows.filter((x) => x.status === status);
-    return r.fulfill(answer(data, { page: 1, per_page: 25, total: data.length, last_page: 1 }));
+    return r.fulfill(answer<Refunds>(data, { page: 1, per_page: 25, total: data.length, last_page: 1 }));
   });
   await page.goto('/refunds');
   await expect(page.getByLabel('Show')).toBeVisible({ timeout: 60_000 });
@@ -373,7 +379,7 @@ test('closing an entry without an amount: only the listed action, step-up, one k
     keys.push(r.request().headers()['idempotency-key']);
     if (keys.length === 1) return r.fulfill(error(403, 'STEP_UP_REQUIRED'));
     state.rows = [{ ...EMPTY_ENTRY, available_actions: [], actions: [request({ action: 'CLOSE', method: null, reference: null, returned_on: null, proof_scan_status: null, can_approve: false })] }];
-    return r.fulfill(answer(state.rows[0]));
+    return r.fulfill(answer<Refund>(state.rows[0]));
   });
   const card = page.getByRole('region', { name: 'Refund with no usable amount (0fd005)' });
   await expect(card.getByRole('button', { name: /send again|manual return/i })).toHaveCount(0);
@@ -410,7 +416,7 @@ test('a manual return is sent with method, reference, date and proof, and is not
   await page.route(/\/admin\/refunds\/[^/]+\/actions$/, (r) => {
     body = r.request().postDataBuffer()!.toString('latin1');
     state.rows = [{ ...REFUSED, available_actions: [], actions: [request({ proof_scan_status: 'PENDING_SCAN', can_approve: false })] }];
-    return r.fulfill(answer(state.rows[0]));
+    return r.fulfill(answer<Refund>(state.rows[0]));
   });
   await page.getByLabel('Show').selectOption('FAILED');
   const card = page.getByRole('region', { name: '₱500.00 refund (0fd007)' });
@@ -451,7 +457,7 @@ test('a clean proof downloads under a neutral name; approving records the return
   await page.route(/\/actions\/[^/]+\/proof$/, (r) => r.fulfill({ status: 200, contentType: 'application/pdf', body: '%PDF-1.4 synthetic' }));
   await page.route(/\/actions\/[^/]+\/approve$/, (r) => {
     state.rows = [{ ...REFUSED, status: 'SUCCEEDED', returned_manually_at: '2026-12-22T03:00:00Z', available_actions: [], actions: [request({ status: 'APPROVED', can_approve: false, decided_at: '2026-12-22T03:00:00Z' })] }];
-    return r.fulfill(answer(state.rows[0]));
+    return r.fulfill(answer<Refund>(state.rows[0]));
   });
   await page.getByLabel('Show').selectOption('FAILED');
   const download = page.waitForEvent('download');
@@ -495,7 +501,7 @@ test('an unanswered request is repeated with the same key, and nothing else is s
   const keys: string[] = [];
   await page.route(/\/admin\/refunds\/[^/]+\/actions$/, (r) => {
     keys.push(r.request().headers()['idempotency-key']);
-    return keys.length === 1 ? r.abort('connectionreset') : r.fulfill(answer(state.rows[0]));
+    return keys.length === 1 ? r.abort('connectionreset') : r.fulfill(answer<Refund>(state.rows[0]));
   });
   await page.getByLabel('Show').selectOption('FAILED');
   await page.getByRole('button', { name: /Ask to send again/ }).click();
@@ -519,17 +525,17 @@ const TWICE = setAside({
   id: '01a1ee01-0000-7000-8000-0000000fd008', system_note: 'DUPLICATE_PAYMENT', status: 'SUCCEEDED', can_decide: false, needs_review_at: '2026-12-22T01:00:00Z',
   review_reason: 'RETURNED_TWICE', outside_books: peso(50_000), available_actions: ['HANDLED_OUTSIDE'],
 });
-const NAMED = { ...ZERO, id: '01a1ee01-0000-7000-8000-0000000fd009', needs_review_at: '2026-12-22T02:00:00Z', review_reason: 'REPORTED_AFTER_HANDLED', provider_reported: { amount: 12_345, currency: 'USD' } };
+const NAMED: Refund = { ...ZERO, id: '01a1ee01-0000-7000-8000-0000000fd009', needs_review_at: '2026-12-22T02:00:00Z', review_reason: 'REPORTED_AFTER_HANDLED', provider_reported: { amount: 12_345, currency: 'USD' } };
 
 /** A server that filters as the backend does and counts what needs review. */
-async function openReview(page: Page, rows: Record<string, unknown>[], path = '/refunds') {
+async function openReview(page: Page, rows: Refund[], path = '/refunds') {
   await mockApi(page, { roles: ['FINANCE_OFFICER'] });
   const state = { rows, queries: [] as string[] };
   await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => {
     const query = new URL(r.request().url()).searchParams;
     state.queries.push(query.toString());
     const data = state.rows.filter((x) => (query.get('needs_review') ? x.needs_review_at : query.get('outside_books') ? x.outside_books : x.status === (query.get('status') ?? 'REQUESTED')));
-    return r.fulfill(answer(data, { page: 1, per_page: 25, total: data.length, last_page: 1, needs_review_count: state.rows.filter((x) => x.needs_review_at).length }));
+    return r.fulfill(answer<Refunds>(data, { page: 1, per_page: 25, total: data.length, last_page: 1, needs_review_count: state.rows.filter((x) => x.needs_review_at).length }));
   });
   await page.goto(path);
   await expect(page.getByLabel('Show')).toBeVisible({ timeout: 60_000 });
@@ -567,7 +573,7 @@ test('handled outside: reference, date and reason, two people, and no word of mo
   await page.route(/\/admin\/refunds\/[^/]+\/actions$/, (r) => {
     body = r.request().postDataBuffer()!.toString('latin1');
     state.rows = [{ ...TWICE, available_actions: [], actions: [request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null, can_approve: false, can_reject: false })] }];
-    return r.fulfill(answer(state.rows[0]));
+    return r.fulfill(answer<Refund>(state.rows[0]));
   });
   await page.getByLabel('Show').selectOption('needs_review');
   await page.getByRole('button', { name: /Record it as handled outside/ }).click();
@@ -594,11 +600,11 @@ test('handled outside: reference, date and reason, two people, and no word of mo
 });
 
 test('approving a handled-outside request records it only, and a closed entry is labelled as handled', async ({ page }) => {
-  const held = { ...NAMED, review_reason: null, needs_review_at: null, available_actions: [], actions: [request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null })] };
+  const held: Refund = { ...NAMED, review_reason: null, needs_review_at: null, available_actions: [], actions: [request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null })] };
   const state = await openReview(page, [held]);
   await page.route(/\/actions\/[^/]+\/approve$/, (r) => {
     state.rows = [{ ...held, status: 'CLOSED', handled_outside_at: '2026-12-23T03:00:00Z', actions: [request({ action: 'HANDLED_OUTSIDE', method: null, proof_scan_status: null, status: 'APPROVED', can_approve: false, can_reject: false })] }];
-    return r.fulfill(answer(state.rows[0]));
+    return r.fulfill(answer<Refund>(state.rows[0]));
   });
   await page.getByRole('button', { name: /Approve request/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Approve the request: handled outside?' });
@@ -654,7 +660,7 @@ test('a link to a refund that is no longer listed says so', async ({ page }) => 
 });
 
 // Review 6P-9: the client findings.
-const RETURN_DUE = { ...TWICE, id: '01a1ee01-0000-7000-8000-0000000fd010', outside_books: null, available_actions: [], returns_on_their_way: 1 };
+const RETURN_DUE: Refund = { ...TWICE, id: '01a1ee01-0000-7000-8000-0000000fd010', outside_books: null, available_actions: [], returns_on_their_way: 1 };
 
 test('a second return still on its way: the card says to wait and offers nothing', async ({ page }) => {
   await openReview(page, [RETURN_DUE], '/refunds?view=needs_review');
@@ -741,8 +747,8 @@ for (const c of [
 }
 
 for (const c of [
-  { name: 'S2: two sent, nothing on its way', actions: ['HANDLED_OUTSIDE'] },
-  { name: 'someone connected to the money', actions: [] },
+  { name: 'S2: two sent, nothing on its way', actions: ['HANDLED_OUTSIDE' as const] },
+  { name: 'someone connected to the money', actions: [] as Refund['available_actions'] },
 ]) {
   test(`${c.name}: says to settle and claims no return on its way`, async ({ page }) => {
     await openReview(page, [{ ...TWICE, available_actions: c.actions }], '/refunds?view=needs_review');

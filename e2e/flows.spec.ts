@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { axeViolations, DOCTOR_ID, expectNoHorizontalScroll, mockApi, users } from './helpers';
+import { anAccount, type Data, type Nullable } from '../tests/contract';
 
 async function showSetupKey(page: Page) {
   await page.getByLabel('Current password').fill('Correct-horse-42', { timeout: 60_000 });
@@ -325,7 +326,7 @@ test('recovery codes go when somebody else signs in, and the page says how to ge
   expect(await axeViolations(page)).toEqual([]);
 
   // Another person in this browser, with no message between the windows: the next focus check finds them.
-  await page.route('**/api/v1/auth/me', (r) => r.fulfill({ status: 200, json: { success: true, data: { id: '01a1ec01-0000-7000-8000-00000000b0ff', email: 'other@example.test', roles: ['ADMIN'] }, meta: {} } }));
+  await page.route('**/api/v1/auth/me', (r) => r.fulfill({ status: 200, json: { success: true, data: anAccount({ id: '01a1ec01-0000-7000-8000-00000000b0ff', email: 'other@example.test', roles: ['ADMIN'] }) satisfies Data<'/auth/me'>, meta: {} } }));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('Recovery codes were closed before anyone confirmed')).toBeVisible();
   await expect(page.getByRole('list', { name: 'Recovery codes' })).toHaveCount(0);
@@ -341,7 +342,7 @@ test('settings: a long setting name wraps, so Edit stays inside its card at 320 
   await page.setViewportSize({ width: 320, height: 800 });
   await mockApi(page);
   const key = 'appointments.pending_payment_expiry_minutes_override';
-  await page.route(/\/api\/v1\/admin\/settings$/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [{ key, value: 'a_very_long_setting_value_without_any_space_in_it', updated_by: null, updated_at: null }], meta: {}, message: null }) }));
+  await page.route(/\/api\/v1\/admin\/settings$/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [{ key, value: 'a_very_long_setting_value_without_any_space_in_it', updated_by: null, updated_at: null }] satisfies Nullable<Data<'/admin/settings'>[number], 'updated_by'>[], meta: {}, message: null }) }));
   await page.goto('/settings');
   const edit = page.getByRole('button', { name: `Edit ${key}` });
   await expect(edit).toBeVisible({ timeout: 60_000 });

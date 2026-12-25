@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll, mockApi, operationalReport } from './helpers';
+import { type Data, type Nullable } from '../tests/contract';
 
 const REPORTS = /\/api\/v1\/admin\/reports(\?.*)?$/;
 
@@ -23,7 +24,8 @@ async function recordReports(page: Page, answer: (route: Route, count: number) =
   return queries;
 }
 
-const ok = (route: Route) => route.fulfill(json(200, { success: true, data: operationalReport, meta: '', message: null }));
+type Report = Data<'/admin/reports'>;
+const ok = (route: Route) => route.fulfill(json(200, { success: true, data: operationalReport satisfies Report, meta: '', message: null }));
 
 test.describe('navigation', () => {
   test('roles that can view reports see the link', async ({ page }) => {
@@ -134,7 +136,7 @@ test.describe('content', () => {
   test('hides money when the API withholds it', async ({ page }) => {
     await mockApi(page, { roles: ['MEDICAL_ADMIN'] });
     await recordReports(page, (route) => route.fulfill(json(200, {
-      success: true, data: { ...operationalReport, money: null }, meta: '', message: null,
+      success: true, data: { ...operationalReport, money: null } satisfies Nullable<Report, 'money'>, meta: '', message: null,
     })));
     await page.goto('/reports');
     await expect(page.getByText('Amounts are not shown for your role.')).toBeVisible({ timeout: 60_000 });
@@ -149,9 +151,9 @@ test.describe('content', () => {
       success: true,
       data: {
         ...operationalReport,
-        bookings: { ...operationalReport.bookings, total: 0, reached_confirmed: 0, by_status: Object.fromEntries(Object.keys(operationalReport.bookings.by_status).map((k) => [k, 0])) },
+        bookings: { ...operationalReport.bookings, total: 0, reached_confirmed: 0, by_status: Object.fromEntries(Object.keys(operationalReport.bookings.by_status).map((k) => [k, 0])) as Report['bookings']['by_status'] },
         money: { captured: [], refunds: [], clinic_payments: [], outside_books: [] },
-      },
+      } satisfies Report,
       meta: '', message: null,
     })));
     await page.goto('/reports');

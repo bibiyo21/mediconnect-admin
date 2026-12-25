@@ -1,8 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+import { anAccount, type Data, type Schema } from '../tests/contract';
 
 /** Staff in-app notifications (6W-6). Synthetic data only. */
-const note = (n: number, extra: object = {}) => ({
+type Note = Schema<'NotificationResource'>;
+const note = (n: number, extra: Partial<Note> = {}): Note => ({
   id: `01a1ff01-0000-7000-8000-00000000000${n}`, type: 'rbac.role_grant_requested', title: `Approval needed ${n}`,
   body: 'A privileged access request is waiting for a second SUPER_ADMIN. Open MediConnect to review it.',
   data: { role_grant_request_id: '01a1ff01-0000-7000-8000-0000000000a1' }, read_at: null, created_at: '2026-12-20T01:00:00Z', ...extra,
@@ -13,20 +15,20 @@ async function inbox(page: Page, options: { empty?: boolean; fail?: boolean } = 
   const state = { fail: options.fail ?? false, read: [] as string[] };
   await page.route(/\/api\/v1\/notifications(\/[^?]*)?(\?.*)?$/, (route) => {
     const url = new URL(route.request().url());
-    const ok = (data: unknown, meta: object = {}) => route.fulfill({ json: { success: true, data, meta, message: null } });
+    const ok = <T = never,>(data: NoInfer<T>, meta: object = {}) => route.fulfill({ json: { success: true, data, meta, message: null } });
     if (url.pathname.endsWith('/read-all')) {
       state.read.push(route.request().postDataJSON().up_to_id);
-      return ok({ unread_count: 0 });
+      return ok<Data<'/notifications/read-all', 'post'>>({ unread_count: 0 });
     }
     if (url.pathname.endsWith('/read')) {
       state.read.push(url.pathname.split('/').at(-2)!);
-      return ok(note(1, { read_at: '2026-12-21T00:00:00Z' }), { unread_count: 0 });
+      return ok<Data<'/notifications/{notificationId}/read', 'post'>>(note(1, { read_at: '2026-12-21T00:00:00Z' }), { unread_count: 0 });
     }
     if (state.fail) return route.fulfill({ status: 500, json: { success: false, message: 'Server error.', errors: {}, code: 'SERVER_ERROR' } });
     const unread = options.empty ? 0 : state.read.length ? 0 : 1;
-    if (url.pathname.endsWith('/unread-count')) return ok({ unread_count: unread });
-    if (url.searchParams.get('cursor') === 'two') return ok([note(3)], { next_cursor: null, unread_count: unread });
-    return ok(options.empty ? [] : [note(1), note(2, { read_at: '2026-12-20T02:00:00Z' })], { next_cursor: options.empty ? null : 'two', unread_count: unread });
+    if (url.pathname.endsWith('/unread-count')) return ok<Data<'/notifications/unread-count'>>({ unread_count: unread });
+    if (url.searchParams.get('cursor') === 'two') return ok<Data<'/notifications'>>([note(3)], { next_cursor: null, unread_count: unread });
+    return ok<Data<'/notifications'>>(options.empty ? [] : [note(1), note(2, { read_at: '2026-12-20T02:00:00Z' })], { next_cursor: options.empty ? null : 'two', unread_count: unread });
   });
   return state;
 }
@@ -87,7 +89,7 @@ test('a second window signing in as someone else clears the first, even before t
   await page.goto('/notifications');
   await expect(page.getByRole('heading', { name: 'Approval needed 1' })).toBeVisible();
   // Another account takes over the session; its list is never answered.
-  await page.route(/\/api\/v1\/auth\/me$/, (route) => route.fulfill({ json: { success: true, meta: {}, message: null, data: { id: 'other', email: 'other.admin@example.test', mobile_masked: null, roles: ['SUPER_ADMIN'], profile: null } } }));
+  await page.route(/\/api\/v1\/auth\/me$/, (route) => route.fulfill({ json: { success: true, meta: {}, message: null, data: anAccount({ id: 'other', email: 'other.admin@example.test', roles: ['SUPER_ADMIN'] }) satisfies Data<'/auth/me'> } }));
   await page.route(/\/api\/v1\/notifications(\?.*)?$/, () => {});
   const other = await context.newPage();
   await other.goto('/icon.svg');
@@ -128,7 +130,7 @@ test('mark all read up to the newest notice on screen', async ({ page }) => {
 test('a notice about a requested two-step reset shows the server’s generic text', async ({ page }) => {
   await inbox(page);
   const item = note(4, { type: 'rbac.mfa_reset_requested', title: 'Two-step reset requested', body: 'A second SUPER_ADMIN has to approve it. Open MediConnect to review it.', data: {} });
-  await page.route(/\/api\/v1\/notifications(\?.*)?$/, (route) => route.fulfill({ json: { success: true, data: [item], meta: { next_cursor: null, unread_count: 1 }, message: null } }));
+  await page.route(/\/api\/v1\/notifications(\?.*)?$/, (route) => route.fulfill({ json: { success: true, data: [item] satisfies Data<'/notifications'>, meta: { next_cursor: null, unread_count: 1 }, message: null } }));
   await page.goto('/notifications');
   await expect(page.getByRole('heading', { name: 'Two-step reset requested' })).toBeVisible();
   await checkPage(page);
@@ -137,7 +139,7 @@ test('a notice about a requested two-step reset shows the server’s generic tex
 test('a refund review notice links to that refund', async ({ page }) => {
   await inbox(page);
   const refund = '01a1ee01-0000-7000-8000-0000000fd008';
-  await page.route(/\/api\/v1\/notifications(\?.*)?$/, (r) => r.fulfill({ json: { success: true, data: [note(1, { type: 'payments.refund_review', title: 'A refund needs review', body: 'Open the refunds that need review.', data: { refund_id: refund } })], meta: { next_cursor: null, unread_count: 1 }, message: null } }));
+  await page.route(/\/api\/v1\/notifications(\?.*)?$/, (r) => r.fulfill({ json: { success: true, data: [note(1, { type: 'payments.refund_review', title: 'A refund needs review', body: 'Open the refunds that need review.', data: { refund_id: refund } })] satisfies Data<'/notifications'>, meta: { next_cursor: null, unread_count: 1 }, message: null } }));
   await page.goto('/notifications');
   await expect(page.getByRole('link', { name: /^Open the refund/ })).toHaveAttribute('href', `/refunds?view=needs_review&refund=${refund}`);
   await checkPage(page);

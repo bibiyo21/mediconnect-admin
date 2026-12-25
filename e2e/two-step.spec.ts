@@ -1,14 +1,19 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import type { Answer as ResetAnswer } from '../src/components/StaffMfaReset';
+import { type Data, type Nullable, type Schema } from '../tests/contract';
 import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
 
 /** 6P-4: new recovery codes, the password at two-step setup, the reset of a staff member's two-step sign-in and its approval. */
 const reply = (status: number, body: object) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
-const ok = (data: unknown, meta: object = {}) => reply(200, { success: true, data, meta, message: null });
+/** A made-up success, with its type: `ok<Data<'/path'>>(...)`. */
+const ok = <T = never,>(data: NoInfer<T>, meta: object = {}) => reply(200, { success: true, data, meta, message: null });
 const fail = (status: number, code: string, message: string) => reply(status, { success: false, code, message, errors: {} });
 
 const STAFF = '01a1ec01-0000-7000-8000-00000000b003';
-const staff = (over: object = {}) => ({ id: STAFF, email: 'clinic.staff@example.test', mobile_masked: null, status: 'ACTIVE', roles: ['CLINIC_STAFF'], first_name: 'Cora', last_name: 'Reyes', mfa_enrolled: true, deletion_requested_at: null, last_login_at: '2026-11-18T02:00:00Z', created_at: '2026-11-15T01:00:00Z', ...over });
-const request = (over: object = {}) => ({
+type User = Schema<'AdminUserResource'>;
+const staff = (over: Partial<User> = {}): User => ({ id: STAFF, email: 'clinic.staff@example.test', mobile_masked: null, status: 'ACTIVE', roles: ['CLINIC_STAFF'], first_name: 'Cora', last_name: 'Reyes', mfa_enrolled: true, deletion_requested_at: null, last_login_at: '2026-11-18T02:00:00Z', created_at: '2026-11-15T01:00:00Z', ...over });
+type Grant = Nullable<Data<'/admin/role-grant-requests'>[number], 'decided_by' | 'decided_at' | 'decision_reason' | 'target_mfa_reset_at'>;
+const request = (over: Partial<Grant> = {}): Grant => ({
   id: '01a1ff01-0000-7000-8000-0000000000a1', role: 'FINANCE_OFFICER', action: 'MFA_RESET', status: 'PENDING',
   target: { id: STAFF, email: 'finance.officer.with.a.very.long.address@example.test' }, requested_by: { id: 'u2', email: 'first.super.admin@example.test' },
   request_reason: 'Ticket 42: the phone was lost', expires_at: '2030-01-01T00:00:00Z', decided_by: null, decided_at: null, decision_reason: null, created_at: '2026-12-22T00:00:00Z',
@@ -63,14 +68,14 @@ test('two-step setup asks for the current password before the key', async ({ pag
   await clean(page);
 });
 
-async function openStaff(page: Page, answer: (route: Route) => unknown, over: object = {}) {
+async function openStaff(page: Page, answer: (route: Route) => unknown, over: Partial<User> = {}) {
   await mockApi(page, { roles: ['SUPER_ADMIN'], stepUpFirst: true });
-  await page.route(new RegExp(`/api/v1/admin/users/${STAFF}$`), (r) => r.fulfill(ok(staff(over))));
+  await page.route(new RegExp(`/api/v1/admin/users/${STAFF}$`), (r) => r.fulfill(ok<Data<'/admin/users/{userId}'>>(staff(over))));
   const sent: { key: string | undefined; body: unknown }[] = [];
   let steppedUp = false;
   await page.route(/\/api\/v1\/auth\/mfa\/step-up$/, (r) => {
     steppedUp = true;
-    return r.fulfill(ok({}));
+    return r.fulfill(ok<Data<'/auth/mfa/step-up', 'post'>>({ step_up_expires_at: '2026-12-22T01:00:00Z' }));
   });
   await page.route(/\/mfa-reset$/, (r) => {
     if (!steppedUp) return r.fulfill(fail(401, 'STEP_UP_REQUIRED', 'Confirm it is you.'));
@@ -88,7 +93,7 @@ const reset = async (page: Page) => {
 
 test('a Super Admin resets a staff member: reason, fresh code, one key, retried after a lost answer', async ({ page }) => {
   let tries = 0;
-  const sent = await openStaff(page, (r) => (++tries === 1 ? r.abort() : r.fulfill(ok({ status: 'RESET', request_id: null }))));
+  const sent = await openStaff(page, (r) => (++tries === 1 ? r.abort() : r.fulfill(ok<ResetAnswer>({ status: 'RESET' }))));
   await clean(page);
   await reset(page);
   await verifyStepUp(page);
@@ -104,7 +109,7 @@ test('a Super Admin resets a staff member: reason, fresh code, one key, retried 
 });
 
 test('a reset that needs a second Super Admin says nothing changed yet', async ({ page }) => {
-  await openStaff(page, (r) => r.fulfill(reply(202, { success: true, data: { status: 'PENDING_SECOND_APPROVAL', request_id: 'r1' }, meta: {}, message: null })), { roles: ['FINANCE_OFFICER'] });
+  await openStaff(page, (r) => r.fulfill(reply(202, { success: true, data: { status: 'PENDING_SECOND_APPROVAL' } satisfies ResetAnswer, meta: {}, message: null })), { roles: ['FINANCE_OFFICER'] });
   await reset(page);
   await verifyStepUp(page);
   await expect(page.getByText('Nothing has changed yet.', { exact: false })).toBeVisible();
@@ -114,7 +119,7 @@ test('a reset that needs a second Super Admin says nothing changed yet', async (
 
 test('no reset is offered to an ADMIN, for a patient, or without two-step sign-in', async ({ page }) => {
   await mockApi(page, { roles: ['ADMIN'] });
-  await page.route(new RegExp(`/api/v1/admin/users/${STAFF}$`), (r) => r.fulfill(ok(staff())));
+  await page.route(new RegExp(`/api/v1/admin/users/${STAFF}$`), (r) => r.fulfill(ok<Data<'/admin/users/{userId}'>>(staff())));
   await page.goto(`/users/${STAFF}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Cora Reyes' })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Reset two-step sign-in' })).toHaveCount(0);
@@ -124,9 +129,9 @@ test('no reset is offered to an ADMIN, for a patient, or without two-step sign-i
   await clean(page);
 });
 
-async function openRequests(page: Page, rows: () => object[]) {
+async function openRequests(page: Page, rows: () => Grant[]) {
   await mockApi(page, { roles: ['SUPER_ADMIN'] });
-  await page.route(/\/api\/v1\/admin\/role-grant-requests(\?.*)?$/, (r) => r.fulfill(ok(rows(), { page: 1, per_page: 25, total: rows().length, last_page: 1 })));
+  await page.route(/\/api\/v1\/admin\/role-grant-requests(\?.*)?$/, (r) => r.fulfill(ok<Grant[]>(rows(), { page: 1, per_page: 25, total: rows().length, last_page: 1 })));
   await page.goto('/role-requests');
   await expect(page.getByRole('heading', { level: 1, name: 'Approvals' })).toBeVisible({ timeout: 60_000 });
 }
@@ -142,7 +147,7 @@ for (const [action, button, submit, done] of [
     await page.route(new RegExp(`/role-grant-requests/[^/]+/${action}$`), (r) => {
       sent.push(r.request().postDataJSON());
       open = false;
-      return r.fulfill(ok(request({ status: 'APPROVED' })));
+      return r.fulfill(ok<Grant>(request({ status: 'APPROVED' })));
     });
     await openRequests(page, () => (open ? [request(action === 'cancel' ? { can_approve: false, can_reject: false, can_cancel: true } : {})] : []));
     await expect(page.getByRole('heading', { name: 'Reset two-step sign-in (account holds FINANCE_OFFICER)' })).toBeVisible();
@@ -166,7 +171,7 @@ for (const [action, button, submit, done] of [
 test('approvals: an error can be retried', async ({ page }) => {
   let down = true;
   await mockApi(page, { roles: ['SUPER_ADMIN'] });
-  await page.route(/\/api\/v1\/admin\/role-grant-requests(\?.*)?$/, (r) => r.fulfill(down ? fail(500, 'SERVER_ERROR', 'x') : ok([], { page: 1, per_page: 25, total: 0, last_page: 1 })));
+  await page.route(/\/api\/v1\/admin\/role-grant-requests(\?.*)?$/, (r) => r.fulfill(down ? fail(500, 'SERVER_ERROR', 'x') : ok<Grant[]>([], { page: 1, per_page: 25, total: 0, last_page: 1 })));
   await page.goto('/role-requests');
   await expect(page.getByText('Something went wrong on our side.', { exact: false })).toBeVisible({ timeout: 60_000 });
   await clean(page);
@@ -177,7 +182,7 @@ test('approvals: an error can be retried', async ({ page }) => {
 
 for (const [name, url] of [['named and linked', `https://console.example.test/mfa/setup/${'very-long-part-'.repeat(6)}`], ['unknown', null]] as const) {
   test(`the reset result says where the person sets it up again: address ${name}`, async ({ page }) => {
-    await openStaff(page, (r) => r.fulfill(ok({ status: 'RESET', request_id: null, setup_url: url })));
+    await openStaff(page, (r) => r.fulfill(ok<ResetAnswer>({ status: 'RESET', setup_url: url })));
     await reset(page);
     await verifyStepUp(page);
     const done = page.getByRole('status').filter({ hasText: 'Two-step sign-in was reset' });

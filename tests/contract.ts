@@ -33,6 +33,26 @@ export type Part<T> = T extends (infer U)[] ? Part<U>[] : T extends object ? { [
  */
 export type Cookie<T> = T extends { tokens: unknown } ? Omit<T, 'tokens'> : T;
 
+/**
+ * `K` may be null, which the contract does not say: the column is nullable and the backend passes it through
+ * (backend/, 2026-12-25). Drop a use once the contract says so.
+ */
+export type Nullable<T, K extends keyof T> = Omit<T, K> & { [P in K]: T[P] | null };
+
+/** An account under review as the API sends it: the first history row has no earlier status, and a reason is optional. */
+export type ReviewedDoctor = Omit<Schema<'AdminDoctorResource'>, 'verification_history'> & {
+  verification_history: Nullable<Schema<'AdminDoctorResource'>['verification_history'][number], 'from_status' | 'reason'>[];
+};
+
+/** An audit row: system events have no actor or request. */
+export type AuditRow = Nullable<Data<'/admin/audit-logs'>[number], 'actor_user_id' | 'actor_roles' | 'request_id'>;
+
+/** An HMO as staff read it: three columns may be null and `is_active` is a boolean (the contract says string). */
+export type AdminHmo = Nullable<Omit<Schema<'AdminHmoResource'>, 'is_active'>, 'ic_license_number' | 'source_reference' | 'merged_into_hmo_id'> & { is_active: boolean };
+
+/** A submitted HMO name: `candidates` is a list (the contract says string) and nobody may have reviewed it yet. */
+export type HmoSubmission = Nullable<Omit<Schema<'AdminHmoSubmissionResource'>, 'candidates'>, 'reviewed_by'> & { candidates: Data<'/hmos/match', 'post'>['candidates'] };
+
 /** A synthetic signed-in member of staff. */
 export const anAccount = (over: Partial<Schema<'AccountResource'>> = {}): Schema<'AccountResource'> => ({
   id: '01a1ec01-0000-7000-8000-00000000a001', email: 'admin@example.test', mobile_masked: null, email_verified: true, mobile_verified: false, status: 'ACTIVE',

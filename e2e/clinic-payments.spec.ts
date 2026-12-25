@@ -1,34 +1,39 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { APPOINTMENT_ID, appointment, axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+import { type Data, type Nullable, type Schema } from '../tests/contract';
 
-const reply = (r: Route, status: number, data: unknown, extra: object = {}) => r.fulfill({
+type Detail = Data<'/appointments/{id}'>;
+type Payment = Schema<'ClinicPaymentResource'>;
+/** A made-up answer, with the type of its data: `reply<Data<'/path'>>(...)`. */
+const reply = <T = never,>(r: Route, status: number, data: NoInfer<T>, extra: object = {}) => r.fulfill({
   status, contentType: 'application/json', body: JSON.stringify({ success: status < 400, data, meta: { page: 1, per_page: 25, total: 1, last_page: 1 }, message: null, errors: {}, ...extra }),
 });
 
 const PAYMENT_ID = '01a1ef01-0000-7000-8000-00000000c001';
 const clinic = { id: appointment.location.clinic_id, name: appointment.location.clinic_name };
-const payment = (extra: object = {}) => ({
+const payment = (extra: Partial<Payment> = {}): Payment => ({
   id: PAYMENT_ID, appointment_id: APPOINTMENT_ID, amount_due: 50_000, amount_collected: 40_000, currency: 'PHP',
   shortfall_reason: 'CLINIC_DISCOUNT', commission_amount: 4_000, recorded_at: '2027-01-11T03:00:00Z', voided_at: null, void_reason: null, ...extra,
 });
-const row = (extra: object = {}) => ({
+type Row = Nullable<Data<'/admin/clinic-payments'>[number], 'payment'>;
+const row = (extra: Partial<Row> = {}): Row => ({
   appointment_id: APPOINTMENT_ID, reference_code: 'MC-TEST01', clinic, location: { id: appointment.location.id, name: 'Makati branch' },
   doctor: appointment.doctor, starts_at: appointment.starts_at, timezone: 'Asia/Manila', fee_amount: 50_000, currency: 'PHP', missing_group: null, payment: payment(), ...extra,
 });
 
-const visit = (extra: object = {}) => ({
+const visit = (extra: Partial<Detail> = {}): Detail => ({
   ...appointment, status: 'COMPLETED', needs_rescheduling: false, payer_type: 'HMO', has_open_reschedule_proposal: false, history: [], reschedule_proposal: null,
   allowed_actions: ['record_clinic_payment'], doctor_service_mode_id: 'mode1', clinic_payment: null,
   coverage: { id: 'cv1', status: 'REJECTED', loa_required: false, checked_at: '2027-01-10T01:00:00Z', self_pay_consented: true, blocking_reason: null }, ...extra,
 });
 
-async function openVisit(page: Page, extra: object = {}, roles = ['CLINIC_STAFF']) {
+async function openVisit(page: Page, extra: Partial<Detail> = {}, roles = ['CLINIC_STAFF']) {
   await mockApi(page, { roles });
   let current = visit(extra);
-  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => reply(r, 200, current));
+  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => reply<Detail>(r, 200, current));
   await page.goto(`/appointments/${APPOINTMENT_ID}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Appointment MC-TEST01' })).toBeVisible({ timeout: 60_000 });
-  return { set: (next: object) => { current = visit(next); } };
+  return { set: (next: Partial<Detail>) => { current = visit(next); } };
 }
 
 const card = (page: Page) => page.getByRole('region', { name: 'Payment at the clinic' });
@@ -43,7 +48,7 @@ test('the desk records the full fee with one request, by keyboard', async ({ pag
   await page.route('**/clinic-payment', (r) => {
     sent.push({ key: r.request().headers()['idempotency-key'], body: r.request().postDataJSON() });
     set({ allowed_actions: [], clinic_payment: { amount_collected: 50_000, currency: 'PHP', recorded_at: '2027-01-11T03:00:00Z' } });
-    return reply(r, 201, payment({ amount_collected: 50_000, shortfall_reason: null, commission_amount: undefined }));
+    return reply<Data<'/appointments/{id}/clinic-payment', 'post'>>(r, 201, payment({ amount_collected: 50_000, shortfall_reason: null, commission_amount: undefined }));
   });
   await card(page).getByRole('button', { name: 'Record payment' }).focus();
   await page.keyboard.press('Enter');
@@ -70,7 +75,7 @@ test('a discount needs a reason; a manager sees the commission as owed; a lost a
   const sent: { key: string; body: unknown }[] = [];
   await page.route('**/clinic-payment', (r) => {
     sent.push({ key: r.request().headers()['idempotency-key'], body: r.request().postDataJSON() });
-    return sent.length === 1 ? r.abort('connectionreset') : reply(r, 201, payment());
+    return sent.length === 1 ? r.abort('connectionreset') : reply<Data<'/appointments/{id}/clinic-payment', 'post'>>(r, 201, payment());
   });
   await card(page).getByRole('button', { name: 'Record payment' }).click();
   const dialog = page.getByRole('dialog');
@@ -117,7 +122,7 @@ test('zero is sent as not collected, and a refusal is shown and re-read', async 
   let body: unknown;
   await page.route('**/clinic-payment', (r) => {
     body = r.request().postDataJSON();
-    return reply(r, 409, null, { message: 'A payment is already recorded for this visit.', code: 'CONFLICT', reason_code: 'already_recorded' });
+    return reply<null>(r, 409, null, { message: 'A payment is already recorded for this visit.', code: 'CONFLICT', reason_code: 'already_recorded' });
   });
   await card(page).getByRole('button', { name: 'Record payment' }).click();
   await page.getByRole('dialog').getByLabel('Amount collected (PHP)').fill('0');
@@ -136,7 +141,7 @@ test('before completion with no agreement, staff are told to ask in the app; no 
   await clean(page);
 });
 
-const rejected = { id: 'cv1', status: 'REJECTED', loa_required: false, checked_at: '2027-01-10T01:00:00Z', self_pay_consented: false, blocking_reason: null };
+const rejected: Detail['coverage'] = { id: 'cv1', status: 'REJECTED', loa_required: false, checked_at: '2027-01-10T01:00:00Z', self_pay_consented: false, blocking_reason: null };
 
 test('a rejected, interrupted visit still asks for agreement; a visit with no fee does not', async ({ page }) => {
   const { set } = await openVisit(page, { status: 'INTERRUPTED', allowed_actions: [], coverage: rejected });
@@ -156,21 +161,21 @@ test('a self-pay visit has no payment card', async ({ page }) => {
 async function openFinance(page: Page, roles = ['FINANCE_OFFICER'], options: { stepUpFirst?: boolean } = {}) {
   await mockApi(page, { roles });
   const queries: URLSearchParams[] = [];
-  await page.route(/\/api\/v1\/admin\/clinic-payments\/balances(\?.*)?$/, (r) => reply(r, 200, [{ clinic, currency: 'PHP', commission_owed: 4_000, formatted: '₱40.00' }]));
+  await page.route(/\/api\/v1\/admin\/clinic-payments\/balances(\?.*)?$/, (r) => reply<Data<'/admin/clinic-payments/balances'>>(r, 200, [{ clinic, currency: 'PHP', commission_owed: 4_000, formatted: '₱40.00' }]));
   await page.route(/\/api\/v1\/admin\/clinic-payments(\?.*)?$/, (r) => {
     const query = new URL(r.request().url()).searchParams;
     queries.push(query);
     const view = query.get('view');
-    return reply(r, 200, view === 'missing' ? [row({ payment: null, missing_group: 'NO_CONSENT' })]
+    return reply<Row[]>(r, 200, view === 'missing' ? [row({ payment: null, missing_group: 'NO_CONSENT' })]
       : view === 'voided' ? [row({ payment: payment({ voided_at: '2027-01-12T01:00:00Z', void_reason: 'WRONG_AMOUNT' }) })] : [row()]);
   });
   let steppedUp = !options.stepUpFirst;
   const voids: { key: string; body: unknown }[] = [];
-  await page.route('**/api/v1/auth/mfa/step-up', (r) => { steppedUp = true; return reply(r, 200, {}); });
+  await page.route('**/api/v1/auth/mfa/step-up', (r) => { steppedUp = true; return reply<Data<'/auth/mfa/step-up', 'post'>>(r, 200, { step_up_expires_at: '2027-01-11T04:00:00Z' }); });
   await page.route('**/clinic-payments/*/void', (r) => {
-    if (!steppedUp) return reply(r, 401, null, { code: 'STEP_UP_REQUIRED', message: 'Confirm it is you to continue.' });
+    if (!steppedUp) return reply<null>(r, 401, null, { code: 'STEP_UP_REQUIRED', message: 'Confirm it is you to continue.' });
     voids.push({ key: r.request().headers()['idempotency-key'], body: r.request().postDataJSON() });
-    return reply(r, 200, payment({ voided_at: '2027-01-12T01:00:00Z', void_reason: 'WRONG_AMOUNT' }));
+    return reply<Data<'/admin/clinic-payments/{id}/void', 'post'>>(r, 200, payment({ voided_at: '2027-01-12T01:00:00Z', void_reason: 'WRONG_AMOUNT' }));
   });
   await page.goto('/clinic-payments');
   await expect(page.getByRole('heading', { level: 1, name: 'Clinic payments' })).toBeVisible({ timeout: 60_000 });
@@ -239,11 +244,11 @@ for (const role of ['ADMIN', 'SUPPORT_AGENT']) {
 test('an unanswered void repeats the same request; its reason never reaches another record', async ({ page }) => {
   await openFinance(page);
   const OTHER = '01a1ef01-0000-7000-8000-00000000c002';
-  await page.route(/\/api\/v1\/admin\/clinic-payments(\?.*)?$/, (r) => reply(r, 200, [row(), row({ reference_code: 'MC-TEST02', payment: payment({ id: OTHER }) })]));
+  await page.route(/\/api\/v1\/admin\/clinic-payments(\?.*)?$/, (r) => reply<Row[]>(r, 200, [row(), row({ reference_code: 'MC-TEST02', payment: payment({ id: OTHER }) })]));
   const sent: { url: string; key: string; body: unknown }[] = [];
   await page.route('**/clinic-payments/*/void', (r) => {
     sent.push({ url: r.request().url(), key: r.request().headers()['idempotency-key'], body: r.request().postDataJSON() });
-    return reply(r, 500, null, { code: 'SERVER_ERROR' });
+    return reply<null>(r, 500, null, { code: 'SERVER_ERROR' });
   });
   await page.getByRole('button', { name: 'Refresh' }).click();
   const dialog = page.getByRole('dialog', { name: 'Void this record?' });
@@ -273,7 +278,7 @@ test('an unanswered void repeats the same request; its reason never reaches anot
 
 test('a conflict of interest is explained on the screen', async ({ page }) => {
   await openFinance(page);
-  await page.route('**/clinic-payments/*/void', (r) => reply(r, 403, null, { code: 'FORBIDDEN', reason_code: 'conflict_of_interest', message: 'Someone else must void this record.' }));
+  await page.route('**/clinic-payments/*/void', (r) => reply<null>(r, 403, null, { code: 'FORBIDDEN', reason_code: 'conflict_of_interest', message: 'Someone else must void this record.' }));
   await page.getByRole('button', { name: 'Void record for visit MC-TEST01' }).click();
   await page.getByRole('dialog').getByLabel('Reason').selectOption('OTHER');
   await page.getByRole('dialog').getByRole('button', { name: 'Void record' }).click();
@@ -282,7 +287,7 @@ test('a conflict of interest is explained on the screen', async ({ page }) => {
 
 test('a list row filters by its clinic even when nobody owes commission', async ({ page }) => {
   const { queries } = await openFinance(page);
-  await page.route(/\/api\/v1\/admin\/clinic-payments\/balances(\?.*)?$/, (r) => reply(r, 200, []));
+  await page.route(/\/api\/v1\/admin\/clinic-payments\/balances(\?.*)?$/, (r) => reply<Data<'/admin/clinic-payments/balances'>>(r, 200, []));
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText('No clinic owes commission.')).toBeVisible();
   await page.getByRole('button', { name: `Show only this clinic: ${clinic.name} (from visit MC-TEST01)` }).click();
@@ -295,7 +300,7 @@ test('balances go back when the last page empties, instead of saying nobody owes
   let pages = 2;
   await page.route(/\/api\/v1\/admin\/clinic-payments\/balances(\?.*)?$/, (r) => {
     const n = Number(new URL(r.request().url()).searchParams.get('page'));
-    return reply(r, 200, n > pages ? [] : [{ clinic, currency: 'PHP', commission_owed: n * 100, formatted: `₱${n}.00` }], { meta: { page: n, per_page: 25, total: pages, last_page: pages } });
+    return reply<Data<'/admin/clinic-payments/balances'>>(r, 200, n > pages ? [] : [{ clinic, currency: 'PHP', commission_owed: n * 100, formatted: `₱${n}.00` }], { meta: { page: n, per_page: 25, total: pages, last_page: pages } });
   });
   await page.getByRole('button', { name: 'Refresh' }).click();
   const balances = page.getByRole('region', { name: 'Commission owed by clinics' });
@@ -323,7 +328,7 @@ test('clinic staff have no page for it: no link, and a plain refusal', async ({ 
 test('loading, empty and error states', async ({ page }) => {
   await mockApi(page, { roles: ['FINANCE_OFFICER'] });
   let fail = true;
-  await page.route(/\/api\/v1\/admin\/clinic-payments(\/balances)?(\?.*)?$/, (r) => fail ? reply(r, 500, null, { code: 'SERVER_ERROR' }) : reply(r, 200, []));
+  await page.route(/\/api\/v1\/admin\/clinic-payments(\/balances)?(\?.*)?$/, (r) => fail ? reply<null>(r, 500, null, { code: 'SERVER_ERROR' }) : reply<Data<'/admin/clinic-payments/balances'>>(r, 200, []));
   await page.goto('/clinic-payments');
   await expect(page.getByText('Something went wrong on our side. Please try again.').first()).toBeVisible({ timeout: 60_000 });
   await clean(page);

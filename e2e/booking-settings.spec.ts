@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+import type { paths } from '@mediconnect/api-client';
+import { type Data, type Nullable, type Schema } from '../tests/contract';
 
 /** A clinic's booking settings (booking fees increment 16), for its manager. Synthetic data only. */
 const CLINIC_ID = '01a1ec01-0000-7000-8000-00000000c001';
@@ -10,35 +12,42 @@ const HISTORY = /\/api\/v1\/clinics\/[^/]+\/booking-policies\/history(\?.*)?$/;
 const EFFECT = 'These settings are not used yet. You can prepare them now; bookings and payments stay as they are until MediConnect switches this on.';
 
 const body = (status: number, data: object) => ({ status, contentType: 'application/json', body: JSON.stringify(data) });
-const answer = (data: unknown, meta: object = {}) => body(200, { success: true, data, meta, message: null });
+type Policy = Schema<'BookingPolicyResource'>;
+type Settings = Policy['settings'];
+type Version = Nullable<Schema<'BookingPolicyVersionResource'>, 'changed_by' | 'effective_until'>;
+type Put = paths['/clinics/{clinicId}/booking-policies']['put']['requestBody']['content']['application/json'];
+/** A made-up success, with its type: `answer<Data<'/path'>>(...)`. */
+const answer = <T = never,>(data: NoInfer<T>, meta: object = {}) => body(200, { success: true, data, meta, message: null });
 const refuse = (status: number, code: string, message: string, errors: Record<string, string[]> = {}) => body(status, { success: false, message, errors, code, request_id: null });
 
-const none = {
+const none: Settings = {
   approval_mode: null, pay_at_clinic: null, desk_methods: null, cancellation_rule: null,
   reservation_fee_type: null, reservation_fee_amount: null, reservation_fee_basis_points: null, reservation_fee_deductible: null,
   followup_rule: null, followup_basis_points: null, followup_applies_to: null, followup_scope: null, followup_window_days: null,
   free_cancellation_hours: null,
 };
-const policy = (over: object = {}, settings: object = {}) => ({ scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, clinic_location_id: LOCATION, version: 0, effective_from: null as string | null, settings: { ...none, ...settings }, ...over });
-const saved = (settings: object, version = 2) => policy({ version, effective_from: '2026-12-20T02:00:00+00:00' }, settings);
-const version = (over: object = {}) => ({ scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, clinic_location_id: LOCATION, version: 1, effective_from: '2026-12-20T02:00:00+00:00', effective_until: null, changed_by: 'u1', changed: ['approval_mode', 'reservation_fee_type', 'reservation_fee_amount'], settings: { ...none, approval_mode: 'MANUAL', reservation_fee_type: 'FIXED', reservation_fee_amount: 5000, reservation_fee_deductible: true }, ...over });
-const paged = (rows: unknown[], page = 1, lastPage = 1) => answer(rows, { page, per_page: 25, total: rows.length, last_page: lastPage });
+const policy = (over: Partial<Policy> = {}, settings: Partial<Settings> = {}): Policy => ({ scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, clinic_location_id: LOCATION, version: 0, effective_from: null, settings: { ...none, ...settings }, ...over });
+const saved = (settings: Partial<Settings>, version = 2) => policy({ version, effective_from: '2026-12-20T02:00:00+00:00' }, settings);
+const version = (over: Partial<Version> = {}): Version => ({ scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, clinic_location_id: LOCATION, version: 1, effective_from: '2026-12-20T02:00:00+00:00', effective_until: null, changed_by: 'u1', changed: ['approval_mode', 'reservation_fee_type', 'reservation_fee_amount'], settings: { ...none, approval_mode: 'MANUAL', reservation_fee_type: 'FIXED', reservation_fee_amount: 5000, reservation_fee_deductible: true }, ...over });
+const paged = (rows: Version[], page = 1, lastPage = 1) => answer<Version[]>(rows, { page, per_page: 25, total: rows.length, last_page: lastPage });
 
-interface Put { key: string | undefined; body: Record<string, unknown> }
+interface Sent { key: string | undefined; body: Put }
+
+type Mode = Nullable<Data<'/clinics/{clinicId}/service-modes'>[number], 'service_mode' | 'service_mode_id' | 'effective_from'>;
 
 /** A clinic manager, one location and one service mode. `current` is what the server holds; a test may change it. */
 async function setup(page: Page, start = [policy()]) {
-  const server = { current: start, puts: [] as Put[], history: [] as object[] };
+  const server = { current: start, puts: [] as Sent[], history: [] as Version[] };
   await mockApi(page, { roles: ['CLINIC_MANAGER'] });
   await page.route(LIST, (r) => {
-    if (r.request().method() === 'GET') return r.fulfill(answer(server.current));
-    const put = { key: r.request().headers()['idempotency-key'], body: r.request().postDataJSON() as Record<string, unknown> };
+    if (r.request().method() === 'GET') return r.fulfill(answer<Data<'/clinics/{clinicId}/booking-policies'>>(server.current));
+    const put = { key: r.request().headers()['idempotency-key'], body: r.request().postDataJSON() as Put };
     server.puts.push(put);
     const { scope_type, scope_id, expected_version, ...settings } = put.body;
     const next = policy({ scope_type, scope_id, version: Number(expected_version) + 1, effective_from: '2026-12-21T02:00:00+00:00' }, settings);
     server.current = [...server.current.filter((p) => p.scope_id !== scope_id), next];
-    server.history = [version({ scope_type, scope_id, version: next.version, changed: Object.keys(settings), settings: next.settings, changed_by: '01a1ec01-0000-7000-8000-00000000a001' }), ...server.history];
-    return r.fulfill(answer(next));
+    server.history = [version({ scope_type, scope_id, version: next.version, changed: Object.keys(settings) as Version['changed'], settings: next.settings, changed_by: '01a1ec01-0000-7000-8000-00000000a001' }), ...server.history];
+    return r.fulfill(answer<Data<'/clinics/{clinicId}/booking-policies', 'put'>>(next));
   });
   await page.route(HISTORY, (r) => r.fulfill(paged(server.history)));
   return server;
@@ -456,9 +465,9 @@ test('an extra charge saved while the form is open closes it, so it cannot be sa
 
 test('desk methods say when they are not used, services not set up for booking are mentioned, and a version with other changes is not empty', async ({ page }) => {
   await setup(page);
-  const mode = (id: string | null, name: string) => ({ doctor_service_id: name, doctor_profile_id: 'dp1', service_name: name, consultation_type: 'IN_PERSON', clinic_location_id: LOCATION, location_name: 'Makati branch', service_mode: id ? 'APPOINTMENT' : null, service_mode_id: id, effective_from: null });
+  const mode = (id: string | null, name: string): Mode => ({ doctor_service_id: name, doctor_profile_id: 'dp1', service_name: name, consultation_type: 'IN_PERSON', clinic_location_id: LOCATION, location_name: 'Makati branch', service_mode: id ? 'APPOINTMENT' : null, service_mode_id: id, effective_from: null });
   let modes = [mode('mode1', 'Consultation'), mode(null, 'Check-up')];
-  await page.route(/\/api\/v1\/clinics\/[^/]+\/service-modes$/, (r) => r.fulfill(answer(modes)));
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/service-modes$/, (r) => r.fulfill(answer<Mode[]>(modes)));
   await page.route(HISTORY, (r) => r.fulfill(paged([version({ changed: [] })])));
   await open(page);
   await expect(page.getByText('Services that are not set up for booking yet are not listed.')).toBeVisible();
@@ -494,8 +503,15 @@ test('a deadline that was already set is shown and can be kept, not made', async
 test('a location-limited manager sees only the locations the server answers with', async ({ page }) => {
   await setup(page);
   await page.route(/\/api\/v1\/clinics\/[^/]+\/management$/, async (r) => {
-    const data = (id: string, name: string) => ({ id, name, timezone: 'Asia/Manila', status: 'ACTIVE', operating_hours: [], services: [] });
-    await r.fulfill(answer({ id: CLINIC_ID, name: 'Santos Family Clinic', members: [], locations: [data(LOCATION, 'Makati branch'), data('other', 'Cebu branch')] }));
+    type Management = Data<'/clinics/{clinicId}/management'>;
+    const data = (id: string, name: string): Management['locations'][number] => ({
+      id, name, address_line1: '1 Test St', address_line2: null, barangay: null, city: 'Makati', province: null, postal_code: null, latitude: null, longitude: null,
+      timezone: 'Asia/Manila', phone: null, hospital_name: null, status: 'ACTIVE', operating_hours: [], services: [],
+    });
+    await r.fulfill(answer<Management>({
+      id: CLINIC_ID, name: 'Santos Family Clinic', slug: 'santos-family-clinic', description: null, status: 'ACTIVE', organization: { id: 'o1', name: 'Santos Medical Group', legal_name: null, organization_type: 'CLINIC_GROUP' },
+      locations: [data(LOCATION, 'Makati branch'), data('other', 'Cebu branch')], holidays: [], members: [], abilities: { update: true, manage_hours: true, manage_staff: true, manage_doctors: true },
+    }));
   });
   await open(page);
   await expect(page.getByText('Cebu branch')).toHaveCount(0);
@@ -506,8 +522,8 @@ test('history is paged and names people, the platform and services no longer off
   await page.route(HISTORY, (r) => {
     const at = Number(new URL(r.request().url()).searchParams.get('page') ?? 1);
     return r.fulfill(at === 1
-      ? answer([version(), version({ version: 2, changed_by: null, scope_type: 'SERVICE_MODE', scope_id: 'gone' }), version({ version: 3, changed_by: 'nobody-known' })], { page: 1, per_page: 25, total: 4, last_page: 2 })
-      : answer([version({ version: 4, changed: ['followup_rule'], settings: { ...none, followup_rule: 'STANDARD' } })], { page: 2, per_page: 25, total: 4, last_page: 2 }));
+      ? answer<Version[]>([version(), version({ version: 2, changed_by: null, scope_type: 'SERVICE_MODE', scope_id: 'gone' }), version({ version: 3, changed_by: 'nobody-known' })], { page: 1, per_page: 25, total: 4, last_page: 2 })
+      : answer<Version[]>([version({ version: 4, changed: ['followup_rule'], settings: { ...none, followup_rule: 'STANDARD' } })], { page: 2, per_page: 25, total: 4, last_page: 2 }));
   });
   await open(page);
   const history = page.getByRole('list', { name: 'Changes' });
@@ -606,8 +622,8 @@ test('a location without a cancellation rule says the standard deadline applies;
 test('a service with its own desk methods says when they count', async ({ page }) => {
   const own = policy({ scope_type: 'SERVICE_MODE', scope_id: 'mode1', version: 1, effective_from: '2026-12-20T02:00:00+00:00' }, { desk_methods: ['CASH'] });
   await setup(page, [saved({ pay_at_clinic: false }, 1), own]);
-  const mode = { doctor_service_id: 's1', doctor_profile_id: 'dp1', service_name: 'Consultation', consultation_type: 'IN_PERSON', clinic_location_id: LOCATION, location_name: 'Makati branch', service_mode: 'APPOINTMENT', service_mode_id: 'mode1', effective_from: null };
-  await page.route(/\/api\/v1\/clinics\/[^/]+\/service-modes$/, (r) => r.fulfill(answer([mode])));
+  const mode = { doctor_service_id: 's1', doctor_profile_id: 'dp1', service_name: 'Consultation', consultation_type: 'IN_PERSON', clinic_location_id: LOCATION, location_name: 'Makati branch', service_mode: 'APPOINTMENT', service_mode_id: 'mode1', effective_from: null } satisfies Mode;
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/service-modes$/, (r) => r.fulfill(answer<Mode[]>([mode])));
   await open(page);
   await expect(scope(page)).toContainText('Not set (standard), not used where patients pay online');
   await expect(scope(page, 'Consultation')).toContainText('Cash (only if patients can pay at the clinic)');
@@ -664,7 +680,8 @@ test('when an extra charge closes the form, the keyboard stays with that locatio
 const EXAMPLE = /\/api\/v1\/clinics\/[^/]+\/booking-policies\/example$/;
 const php = (amount: number) => ({ amount, currency: 'PHP' });
 /** Amounts no arithmetic on the sample fee gives, so what is shown can only be the server's. */
-const example = (over: object = {}) => ({
+type Example = Data<'/clinics/{clinicId}/booking-policies/example', 'post'>;
+const example = (over: Partial<Example> = {}): Example => ({
   scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, source: 'SAVED', settings_enabled: false,
   consultation_fee: php(65_000), reservation_fee: php(12_345), reservation_fee_reduction: php(0), reservation_fee_deductible: true, total_due: php(65_001),
   payment_options: [
@@ -685,7 +702,7 @@ test('example amounts for the saved settings come from the server and are not pr
   const asked: unknown[] = [];
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route(EXAMPLE, async (r) => { asked.push(r.request().postDataJSON()); await held; await r.fulfill(answer(example())); });
+  await page.route(EXAMPLE, async (r) => { asked.push(r.request().postDataJSON()); await held; await r.fulfill(answer<Example>(example())); });
   await open(page);
   const sample = await openExample(page);
   await sample.getByLabel('Sample consultation fee (PHP)').fill('50,00');
@@ -719,7 +736,7 @@ test('example amounts for unsaved changes send the form, save nothing and go out
   const asked: unknown[] = [];
   await page.route(EXAMPLE, (r) => {
     asked.push(r.request().postDataJSON());
-    return r.fulfill(answer(example({ source: 'PROPOSED', settings_enabled: true, reservation_fee: php(0), reservation_fee_reduction: php(77), total_due: php(0), payment_options: [] })));
+    return r.fulfill(answer<Example>(example({ source: 'PROPOSED', settings_enabled: true, reservation_fee: php(0), reservation_fee_reduction: php(77), total_due: php(0), payment_options: [] })));
   });
   await open(page);
   await edit(page);
@@ -803,7 +820,7 @@ test('a refused example marks the field the server names, and says nothing about
 
 test('a wrong sample fee takes the keyboard to it, and the amounts of a good one are announced', async ({ page }) => {
   await setup(page);
-  await page.route(EXAMPLE, (r) => r.fulfill(answer(example())));
+  await page.route(EXAMPLE, (r) => r.fulfill(answer<Example>(example())));
   await open(page);
   await openExample(page);
   const sample = sampleForm(page).getByLabel('Sample consultation fee (PHP)');

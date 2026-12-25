@@ -1,6 +1,6 @@
 import { expect, test, type ConsoleMessage, type Page } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll } from './helpers';
-import { DOCTOR, FULL_NUMBER, P, account, fail, key, mockPayouts, ok, refuse, url, writes, ME, OTHER_USER } from './payouts-mock';
+import { type Summary, DOCTOR, FULL_NUMBER, P, account, fail, key, mockPayouts, ok, refuse, url, writes, ME, OTHER_USER } from './payouts-mock';
 
 const detail = (p: { id: unknown }) => `/payouts/${String(p.id)}`;
 const tag = (p: { id: unknown }) => `₱1,500.00 payout (${String(p.id).slice(-6)})`;
@@ -400,8 +400,8 @@ test('verify: the person who set the account is told a second person must; a ser
   await expect(page.getByRole('button', { name: 'Verify this account' })).toHaveCount(0);
 
   await page.goto(`/payouts/doctors/${DOCTOR}`);
-  await page.route(url.account, (r) => (r.request().method() === 'GET' ? r.fulfill(ok({
-    doctor_profile_id: DOCTOR, account: account(), withdrawable: { amount: 400_000, currency: 'PHP' }, minimum_amount: { amount: 50_000, currency: 'PHP' }, hold_days_after_completion: 3, account_change_hold_hours: 24,
+  await page.route(url.account, (r) => (r.request().method() === 'GET' ? r.fulfill(ok<Summary>({
+    doctor_profile_id: DOCTOR, account: account(), withdrawable: { amount: 400_000, currency: 'PHP', completed: 400_000, kept: 0 }, minimum_amount: { amount: 50_000, currency: 'PHP' }, hold_days_after_completion: 3, account_change_hold_hours: 24,
   })) : r.fallback()));
   await page.reload();
   await page.getByRole('button', { name: 'Verify this account' }).click();

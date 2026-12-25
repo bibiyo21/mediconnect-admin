@@ -1,9 +1,10 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { admin, axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+import { type Data, type Part, type Schema } from '../tests/contract';
 
 const answer = (status: number, body: unknown) => (r: Route) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const refuse = (status: number, code = 'SERVER_ERROR') => answer(status, { success: false, message: 'Refused.', errors: {}, code, request_id: null });
-const account = (extra: object) => answer(200, { success: true, data: { ...admin, ...extra }, meta: {}, message: null });
+const account = (extra: Partial<Schema<'AccountResource'>>) => answer(200, { success: true, data: { ...admin, ...extra } satisfies Data<'/auth/me'>, meta: {}, message: null });
 
 const ME = '**/api/v1/auth/me';
 const UNSURE = 'We could not check your sign-in. You may still be signed in.';
@@ -201,7 +202,7 @@ test('a late answer does not move the next person (review-6w7 m-6)', async ({ pa
   await page.route('**/api/v1/admin/clinics', async (r) => {
     if (r.request().method() !== 'POST') return r.fallback();
     await held;
-    await answer(201, { success: true, data: { id: '01a1ec01-0000-7000-8000-00000000c009' }, meta: {}, message: null })(r).catch(() => {});
+    await answer(201, { success: true, data: { id: '01a1ec01-0000-7000-8000-00000000c009' } satisfies Part<Data<'/admin/clinics', 'post'>>, meta: {}, message: null })(r).catch(() => {});
   });
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/admin/clinics'));
   await page.getByRole('button', { name: 'Create clinic' }).click();

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+import { type Data, type Nullable } from '../tests/contract';
 
 /** Clinic member invitations (HAG-125): the clinic invites, sees what is waiting, and withdraws. Synthetic data only. */
 const CLINIC = '/clinics/01a1ec01-0000-7000-8000-00000000c001';
@@ -8,9 +9,11 @@ const ONE = /\/api\/v1\/clinics\/[^/]+\/member-invitations\/[^/?]+$/;
 const LONG = 'a.very.long.address.without.any.break.point.for.the.narrow.screen@subdomain.example.test';
 
 const body = (status: number, data: object) => ({ status, contentType: 'application/json', body: JSON.stringify(data) });
-const answer = (data: unknown, meta: object) => body(200, { success: true, data, meta, message: null });
+type Invitation = Nullable<Data<'/clinics/{clinicId}/member-invitations'>[number], 'contact' | 'clinic_location_id'>;
+/** A made-up success, with its type: `answer<Data<'/path'>>(...)`. */
+const answer = <T = never,>(data: NoInfer<T>, meta: object) => body(200, { success: true, data, meta, message: null });
 const refuse = (status: number, code: string, message: string) => body(status, { success: false, message, errors: {}, code, request_id: null });
-const waiting = (contact: string, over: object = {}) => ({ id: 'inv9', contact, member_role: 'CLINIC_MANAGER', clinic_location_id: '01a1ec01-0000-7000-8000-00000000l001', status: 'WAITING', invited_at: '2026-11-18T02:00:00Z', expires_at: '2026-12-02T02:00:00Z', ...over });
+const waiting = (contact: string, over: Partial<Invitation> = {}): Invitation => ({ id: 'inv9', contact, member_role: 'CLINIC_MANAGER', clinic_location_id: '01a1ec01-0000-7000-8000-00000000l001', status: 'WAITING', invited_at: '2026-11-18T02:00:00Z', expires_at: '2026-12-02T02:00:00Z', ...over });
 const one = { page: 1, per_page: 25, total: 1, last_page: 1 };
 
 async function open(page: Page) {
@@ -27,7 +30,7 @@ async function invite(page: Page, email: string) {
 
 test('the waiting list shows the contact, role, location and dates, and fits the screen with axe', async ({ page }) => {
   await mockApi(page, { roles: ['CLINIC_MANAGER'] });
-  await page.route(LIST, (r) => r.fulfill(answer([waiting(LONG), waiting('+639171234567', { id: 'inv8', member_role: 'CLINIC_STAFF', clinic_location_id: null })], { ...one, total: 2 })));
+  await page.route(LIST, (r) => r.fulfill(answer<Invitation[]>([waiting(LONG), waiting('+639171234567', { id: 'inv8', member_role: 'CLINIC_STAFF', clinic_location_id: null })], { ...one, total: 2 })));
   const staff = await open(page);
   const rows = staff.getByRole('list', { name: 'Waiting invitations' }).getByRole('listitem');
   await expect(rows.first()).toContainText(LONG);
@@ -45,7 +48,7 @@ test('the waiting list shows the contact, role, location and dates, and fits the
 test('no invitations, then a failed list that can be tried again', async ({ page }) => {
   await mockApi(page, { roles: ['CLINIC_MANAGER'] });
   let fail = true;
-  await page.route(LIST, (r) => (fail ? r.fulfill(refuse(500, 'SERVER_ERROR', 'Server Error')) : r.fulfill(answer([], { ...one, total: 0 }))));
+  await page.route(LIST, (r) => (fail ? r.fulfill(refuse(500, 'SERVER_ERROR', 'Server Error')) : r.fulfill(answer<Invitation[]>([], { ...one, total: 0 }))));
   const staff = await open(page);
   await expect(staff.getByText('Something went wrong on our side. Please try again.')).toBeVisible();
   fail = false;
@@ -57,7 +60,7 @@ test('the 26th waiting invitation can be reached', async ({ page }) => {
   await mockApi(page, { roles: ['CLINIC_MANAGER'] });
   await page.route(LIST, (r) => {
     const at = Number(new URL(r.request().url()).searchParams.get('page') ?? 1);
-    return r.fulfill(answer([waiting(`page${at}@example.test`, { id: `p${at}` })], { page: at, per_page: 25, total: 26, last_page: 2 }));
+    return r.fulfill(answer<Invitation[]>([waiting(`page${at}@example.test`, { id: `p${at}` })], { page: at, per_page: 25, total: 26, last_page: 2 }));
   });
   const staff = await open(page);
   await staff.getByRole('button', { name: 'Next' }).click();
@@ -106,7 +109,7 @@ test('an invitation that is no longer open is explained and both lists are read 
   await mockApi(page, { roles: ['CLINIC_MANAGER'] });
   let gone = false;
   await page.route(ONE, (r) => { gone = true; return r.fulfill(refuse(409, 'INVALID_STATE_TRANSITION', 'This invitation is no longer open.')); });
-  await page.route(LIST, (r) => r.fulfill(answer(gone ? [] : [waiting('eva.cruz@example.test')], { ...one, total: gone ? 0 : 1 })));
+  await page.route(LIST, (r) => r.fulfill(answer<Invitation[]>(gone ? [] : [waiting('eva.cruz@example.test')], { ...one, total: gone ? 0 : 1 })));
   const staff = await open(page);
   await staff.getByRole('button', { name: /^Withdraw the invitation/ }).click();
   const reread = page.waitForRequest((r) => r.url().endsWith('/management'));
@@ -173,8 +176,8 @@ test('removing a member says that older invitations to them stop working', async
   const read = page.waitForResponse((r) => r.url().endsWith('/management'));
   const staff = await open(page);
   // The clinic as the server has it after the removal: the page takes it from the answer.
-  const { data } = (await (await read).json()) as { data: object };
-  await page.route(/\/api\/v1\/clinics\/[^/]+\/members\/[^/?]+$/, (r) => r.fulfill(body(200, { success: true, data: { ...data, members: [] }, meta: {}, message: null })));
+  const { data } = (await (await read).json()) as { data: Data<'/clinics/{clinicId}/management'> };
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/members\/[^/?]+$/, (r) => r.fulfill(body(200, { success: true, data: { ...data, members: [] } satisfies Data<'/clinics/{clinicId}/members/{memberId}', 'delete'>, meta: {}, message: null })));
   await staff.getByRole('button', { name: 'Remove Cora Reyes' }).click();
   await expect(page.getByText('Removed Cora Reyes. Older invitations to this person stop working. To invite them again, withdraw those and send a new one.', { exact: true })).toBeVisible();
   await expect(staff.getByText('No staff yet.')).toBeVisible();
