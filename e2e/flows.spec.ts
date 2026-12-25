@@ -254,7 +254,8 @@ test('a clinic manager invites a doctor by licence number', async ({ page }) => 
 
   await page.getByLabel("Doctor's PRC licence number").fill('7654321');
   await page.getByRole('button', { name: 'Invite doctor' }).click();
-  await expect(page.getByText('Invitation sent to Dr. Ben Cruz.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Invitation sent to Dr. Ben Cruz. MediConnect sends them a short notice by email, or by text message if their account has no email. They accept or decline it in the MediConnect app, under Account, Doctor profile, Your clinics.', { exact: true })).toBeVisible();
+  await expect(page.getByText('A doctor joins only when they accept in the MediConnect app. An invitation stays open until they answer or you withdraw it; one they decline leaves this list.', { exact: true })).toBeVisible();
   await expect(page.getByText('Invitation sent', { exact: true })).toBeVisible();
 });
 

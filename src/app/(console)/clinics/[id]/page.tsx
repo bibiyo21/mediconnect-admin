@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { WaitingInvitations } from '@/components/clinic-invitations';
 import { DoctorSchedules } from '@/components/schedules';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
@@ -79,7 +79,7 @@ function useAction() {
       setBusy(null);
     }
   };
-  return { error, busy, run };
+  return { error, busy, run, clear: () => setError(null) };
 }
 
 function ClinicDetails({ clinic, onDone }: { clinic: ClinicDetail; onDone: Done }) {
@@ -292,9 +292,18 @@ function Holidays({ clinic, onDone }: { clinic: ClinicDetail; onDone: Done }) {
 
 /** Adding someone only invites them: they join when they accept (HAG-125). */
 function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onDone: Done; onRead: (clinic: ClinicDetail) => void; onReread: () => void }) {
+  const [by, setBy] = useState<'email' | 'mobile'>('email');
   const [email, setEmail] = useState('');
+  const [mobile, setMobile] = useState('');
   const [role, setRole] = useState('CLINIC_STAFF');
-  const { error, busy, run } = useAction();
+  const [locationId, setLocationId] = useState('');
+  const { error, busy, run, clear } = useAction();
+  // The fields that are on screen, so a refusal of one of them is said there and not at the top.
+  const fields = [by, 'member_role', 'clinic_location_id'];
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (error) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [error]);
 
   const [sent, setSent] = useState(0);
   const [outcome, setOutcome] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
@@ -304,9 +313,20 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
     setOutcome(null);
     void run('add', async () => {
       try {
-        onRead(unwrap(await api.POST('/clinics/{clinicId}/members', { params: { path: { clinicId: clinic.id } }, body: { email: email.trim(), member_role: role as 'CLINIC_STAFF' } })) as ClinicDetail);
+        const contact = by === 'email' ? { email: email.trim() } : { mobile: mobile.trim() };
+        onRead(unwrap(await api.POST('/clinics/{clinicId}/members', {
+          params: { path: { clinicId: clinic.id } },
+          // No location is every location.
+          body: { ...contact, member_role: role as 'CLINIC_STAFF', ...(locationId ? { clinic_location_id: locationId } : {}) },
+        })) as ClinicDetail);
         setEmail('');
-        setOutcome({ tone: 'success', text: 'Invitation saved. We do not send an email. Ask them to sign in to MediConnect with this address, verified, and open Clinic invitations.' });
+        setMobile('');
+        setOutcome({
+          tone: 'success',
+          text: by === 'email'
+            ? 'Invitation saved. We do not send an email. Ask them to sign in to MediConnect with this address, verified, and open Clinic invitations.'
+            : 'Invitation saved. We do not send a text message. Ask them to sign in to MediConnect with an account that has this mobile number, verified, and open Clinic invitations.',
+        });
       } catch (e) {
         if (!outcomeUnknown(e)) throw e;
         setOutcome({ tone: 'warning', text: 'We do not know if the invitation was sent. Check the Waiting list before inviting again.' });
@@ -320,7 +340,7 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
 
   return (
     <Card title="Staff">
-      {error && !fieldError(error, 'email') ? <Notice tone="error">{userMessage(error)}</Notice> : null}
+      {error && !fields.some((f) => fieldError(error, f)) ? <Notice tone="error">{userMessage(error)}</Notice> : null}
       {clinic.members.length === 0 ? (
         // The server sends an empty list to those who may not see it.
         <p className="muted">{clinic.abilities.manage_staff ? 'No staff yet.' : 'No staff to show.'}</p>
@@ -340,12 +360,22 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
       {clinic.abilities.manage_staff ? (
         <>
           {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
-          <form className="filters" onSubmit={invite}>
+          <form className="filters" ref={form} onSubmit={invite}>
             <p className="muted small filters__help">A manager also has to set up two-step sign-in. Front desk staff do not.</p>
-            <TextField label="Their email address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} error={fieldError(error, 'email')} required />
-            <SelectField label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
+            <SelectField label="Invite by" value={by} onChange={(e) => { setBy(e.target.value as 'email' | 'mobile'); clear(); }}>
+              <option value="email">Email address</option>
+              <option value="mobile">Mobile number</option>
+            </SelectField>
+            {by === 'email'
+              ? <TextField key="email" label="Their email address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} error={fieldError(error, 'email')} required />
+              : <TextField key="mobile" label="Their mobile number" type="tel" maxLength={20} hint="For example 0917 123 4567" value={mobile} onChange={(e) => setMobile(e.target.value)} error={fieldError(error, 'mobile')} required />}
+            <SelectField label="Role" value={role} onChange={(e) => setRole(e.target.value)} error={fieldError(error, 'member_role')}>
               <option value="CLINIC_STAFF">Staff (front desk)</option>
               <option value="CLINIC_MANAGER">Manager</option>
+            </SelectField>
+            <SelectField label="Where they work" value={locationId} onChange={(e) => setLocationId(e.target.value)} error={fieldError(error, 'clinic_location_id')}>
+              <option value="">Every location</option>
+              {clinic.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </SelectField>
             <Button type="submit" variant="secondary" loading={busy === 'add'}>Invite staff member</Button>
           </form>
@@ -374,7 +404,7 @@ function Doctors({ clinic }: { clinic: ClinicDetail }) {
     void run('invite', async () => {
       const a = unwrap(await api.POST('/clinics/{clinicId}/doctors', { params: { path: { clinicId: clinic.id } }, body: { clinic_location_id: locationId, prc_license_number: licence.trim() } }));
       setLicence('');
-      setMessage(`Invitation sent to ${a.doctor_display_name}. They need to accept it in the MediConnect app.`);
+      setMessage(`Invitation sent to ${a.doctor_display_name}. MediConnect sends them a short notice by email, or by text message if their account has no email. They accept or decline it in the MediConnect app, under Account, Doctor profile, Your clinics.`);
       reload();
     });
   };
@@ -386,6 +416,7 @@ function Doctors({ clinic }: { clinic: ClinicDetail }) {
 
   return (
     <Card title="Doctors">
+      <p className="muted small">A doctor joins only when they accept in the MediConnect app. An invitation stays open until they answer or you withdraw it; one they decline leaves this list.</p>
       {message ? <Notice tone="success">{message}</Notice> : null}
       {error && !fieldError(error, 'prc_license_number') && !fieldError(error, 'reason') ? <Notice tone="error">{userMessage(error)}</Notice> : null}
       {loading && !data ? <StateMessage state="loading" message="Loading doctors" /> : null}

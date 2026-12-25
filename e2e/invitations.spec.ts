@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { paths } from '@mediconnect/api-client';
 import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
 import { type Data } from '../tests/contract';
 
@@ -184,3 +185,83 @@ test('removing a member says that older invitations to them stop working', async
   await expectNoHorizontalScroll(page);
   expect(await axeViolations(page)).toEqual([]);
 });
+
+const MEMBERS = /\/api\/v1\/clinics\/[^/]+\/members$/;
+type Sent = paths['/clinics/{clinicId}/members']['post']['requestBody']['content']['application/json'];
+const MOBILE_SAVED = 'Invitation saved. We do not send a text message. Ask them to sign in to MediConnect with an account that has this mobile number, verified, and open Clinic invitations.';
+
+/** What each invitation sent. */
+function sentBodies(page: Page) {
+  const bodies: Sent[] = [];
+  page.on('request', (r) => { if (MEMBERS.test(r.url()) && r.method() === 'POST') bodies.push(r.postDataJSON() as Sent); });
+  return bodies;
+}
+
+test('an invitation can go to a mobile number for one location, by keyboard, on a 320 px screen', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  const bodies = sentBodies(page);
+  const staff = await open(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  const by = staff.getByLabel('Invite by');
+  await by.focus();
+  await by.selectOption('mobile');
+  await expect(staff.getByLabel('Their email address')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  const mobile = staff.getByLabel('Their mobile number');
+  await expect(mobile).toBeFocused();
+  await page.keyboard.type('0917 123 4567');
+  await page.keyboard.press('Tab');
+  await expect(staff.getByLabel('Role', { exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  const where = staff.getByLabel('Where they work');
+  await expect(where).toBeFocused();
+  await expect(where.locator('option')).toHaveText(['Every location', 'Makati branch']);
+  await where.selectOption({ label: 'Makati branch' });
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(staff.getByText(MOBILE_SAVED, { exact: true })).toBeVisible();
+  await expect(mobile).toHaveValue('');
+  expect(bodies).toEqual([{ mobile: '0917 123 4567', member_role: 'CLINIC_STAFF', clinic_location_id: '01a1ec01-0000-7000-8000-00000000l001' }]);
+});
+
+test('“Every location” sends no location, and only the chosen contact', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  const bodies = sentBodies(page);
+  const staff = await open(page);
+  // A number typed before changing back is not sent with the address.
+  await staff.getByLabel('Invite by').selectOption('mobile');
+  await staff.getByLabel('Their mobile number').fill('09171234567');
+  await staff.getByLabel('Invite by').selectOption('email');
+  await invite(page, 'dan.lim@example.test');
+  await expect(staff.getByText(SAVED, { exact: true })).toBeVisible();
+  expect(bodies).toEqual([{ email: 'dan.lim@example.test', member_role: 'CLINIC_STAFF' }]);
+});
+
+for (const { field, label, message } of [
+  { field: 'mobile', label: 'Their mobile number', message: 'Enter a valid Philippine mobile number.' },
+  { field: 'clinic_location_id', label: 'Where they work', message: 'The clinic location id field must be a valid UUID.' },
+  { field: 'member_role', label: 'Role', message: 'The selected member role is invalid.' },
+]) {
+  test(`a refusal of ${field} is said at its field, which takes the keyboard`, async ({ page }) => {
+    await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+    await page.route(MEMBERS, (r) => r.fulfill(body(422, { success: false, message, errors: { [field]: [message] }, code: 'VALIDATION_FAILED', request_id: null })));
+    const staff = await open(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await staff.getByLabel('Invite by').selectOption('mobile');
+    await staff.getByLabel('Their mobile number').fill('12345');
+    await staff.getByRole('button', { name: 'Invite staff member' }).click();
+    const control = staff.getByLabel(label, { exact: true });
+    await expect(control).toHaveAttribute('aria-invalid', 'true');
+    await expect(control).toBeFocused();
+    await expect(control).toHaveAccessibleDescription(message);
+    // Said once, at the field.
+    await expect(staff.getByText(message)).toHaveCount(1);
+    await expectNoHorizontalScroll(page);
+    expect(await axeViolations(page)).toEqual([]);
+    // Another kind of contact starts without the earlier refusal.
+    await staff.getByLabel('Invite by').selectOption('email');
+    await expect(staff.getByText(message)).toHaveCount(0);
+  });
+}
