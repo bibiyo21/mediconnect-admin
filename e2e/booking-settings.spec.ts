@@ -59,6 +59,8 @@ async function scan(page: Page) {
   await page.evaluate(() => window.scrollTo(0, 0));
   for (const colorScheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme });
+    // Buttons fade their background when the scheme changes; a colour measured halfway belongs to neither scheme.
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((x) => x instanceof CSSTransition).map((x) => x.finished)));
     expect(await axeViolations(page), colorScheme).toEqual([]);
   }
 }
