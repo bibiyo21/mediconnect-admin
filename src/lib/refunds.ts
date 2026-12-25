@@ -119,7 +119,7 @@ export function scanProblem(status: string | null): string | null {
 export const REFUND_REASONS: Record<Refund['reason_code'], string> = {
   PATIENT_CANCELLATION: 'Patient cancellation',
   DOCTOR_CANCELLATION: 'Doctor or clinic cancellation',
-  LATE_PAYMENT_SLOT_LOST: 'Late payment, time already taken',
+  LATE_PAYMENT_SLOT_LOST: 'Payment came too late to confirm the booking',
   CAPTURE_ON_CANCELLED_BOOKING: 'Payment taken for a cancelled booking',
   PAYMENT_CANCELLED_BY_PAYER: 'Money arrived for a payment the payer had cancelled',
   // Also a request nobody answered, or one cancelled while it waited.
