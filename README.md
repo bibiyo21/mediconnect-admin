@@ -26,6 +26,10 @@ The navigation hides sections a role cannot use; the API checks every permission
 
 Requires the API (from `mediconnect-infrastructure`) and the shared packages built (`cd ../shared && pnpm build`). The API allows `http://localhost:3001` for CORS and Sanctum by default.
 
+The app is built against `../shared` (mediconnect-shared). `./shared-commit` records the commit it was built and tested with; `typecheck` and `build` refuse any other, and uncommitted changes under `shared/packages`. After building and testing with a newer one: `pnpm -C ../shared build`, then `git -C ../shared rev-parse HEAD > shared-commit`, and commit that file.
+
+Made-up API answers in tests (`tests/`, `e2e/`) are typed from the same contract (`tests/contract.ts`), so a renamed or missing field fails `pnpm typecheck`.
+
 ```bash
 pnpm install
 pnpm dev                 # http://localhost:3001
