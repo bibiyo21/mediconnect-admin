@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedGroups, describeSetting, draftFrom, editedGroup, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, type Settings } from '@/lib/booking-settings';
+import { changedGroups, deskRemark, describeSetting, draftFrom, editedGroup, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, type Settings } from '@/lib/booking-settings';
 
 /** Clinic booking settings: what is typed, what is sent and what is shown. Synthetic data only. */
 const scope = { type: 'CLINIC_LOCATION', id: 'loc1' } as const;
@@ -84,7 +84,7 @@ describe('words', () => {
   });
   it('says that desk methods are not used where patients pay online', () => {
     expect(words('desk', { desk_methods: ['CASH'], pay_at_clinic: false })).toBe('Cash (not used where patients pay online)');
-    expect(words('desk', { pay_at_clinic: false })).toBe('Not used where patients pay online');
+    expect(words('desk', { pay_at_clinic: false })).toBe('Not set (standard), not used where patients pay online');
     expect(words('desk', { desk_methods: ['CASH'], pay_at_clinic: true })).toBe('Cash');
   });
   it('calls a fee that is not deductible an extra charge', () => {
@@ -121,5 +121,72 @@ describe('when someone else saved first', () => {
   it('keeps what the person changed and takes the saved value for the rest, a fee as one', () => {
     const draft = draftWith({ feeAmount: '75' }, base);
     expect(rebaseDraft(base, draft, latest)).toMatchObject({ approval: 'MANUAL', payAtClinic: 'true', feeType: 'FIXED', feeAmount: '75', feePercent: '' });
+  });
+});
+
+/** Desk methods beside "Pay at the clinic", for every pair of a location and one of its services (verify-clients5 N-3). */
+describe('the desk methods line', () => {
+  const CASH = 'Cash';
+  const CASH_OFF = 'Cash (not used where patients pay online)';
+  const STANDARD = 'Not set (standard)';
+  const STANDARD_OFF = 'Not set (standard), not used where patients pay online';
+  const CARD = 'Card';
+  const CARD_OFF = 'Card (not used where patients pay online)';
+  const CARD_IF = 'Card (only if patients can pay at the clinic)';
+  const SAME = 'Same as the location';
+  const SAME_OFF = 'Same as the location, not used where patients pay online';
+  const ONLINE = 'Not used where patients pay online.';
+  const IF_DESK = 'Only used if patients can pay at the clinic.';
+  const PAY = { YES: true, NO: false, UNSET: null };
+  type Pay = keyof typeof PAY;
+
+  it.each<[Pay, boolean, Pay, boolean, string, string | null, string, string | null]>([
+    // location pay, location methods, service pay, service methods: location summary and form, service summary and form
+    ['YES', true, 'YES', true, CASH, null, CARD, null],
+    ['YES', true, 'YES', false, CASH, null, SAME, null],
+    ['YES', true, 'NO', true, CASH, null, CARD_OFF, ONLINE],
+    ['YES', true, 'NO', false, CASH, null, SAME_OFF, ONLINE],
+    ['YES', true, 'UNSET', true, CASH, null, CARD_IF, IF_DESK],
+    ['YES', true, 'UNSET', false, CASH, null, SAME, null],
+    ['YES', false, 'YES', true, STANDARD, null, CARD, null],
+    ['YES', false, 'YES', false, STANDARD, null, SAME, null],
+    ['YES', false, 'NO', true, STANDARD, null, CARD_OFF, ONLINE],
+    ['YES', false, 'NO', false, STANDARD, null, SAME_OFF, ONLINE],
+    ['YES', false, 'UNSET', true, STANDARD, null, CARD_IF, IF_DESK],
+    ['YES', false, 'UNSET', false, STANDARD, null, SAME, null],
+    ['NO', true, 'YES', true, CASH_OFF, ONLINE, CARD, null],
+    ['NO', true, 'YES', false, CASH_OFF, ONLINE, SAME, null],
+    ['NO', true, 'NO', true, CASH_OFF, ONLINE, CARD_OFF, ONLINE],
+    ['NO', true, 'NO', false, CASH_OFF, ONLINE, SAME_OFF, ONLINE],
+    ['NO', true, 'UNSET', true, CASH_OFF, ONLINE, CARD_IF, IF_DESK],
+    ['NO', true, 'UNSET', false, CASH_OFF, ONLINE, SAME, null],
+    ['NO', false, 'YES', true, STANDARD_OFF, ONLINE, CARD, null],
+    ['NO', false, 'YES', false, STANDARD_OFF, ONLINE, SAME, null],
+    ['NO', false, 'NO', true, STANDARD_OFF, ONLINE, CARD_OFF, ONLINE],
+    ['NO', false, 'NO', false, STANDARD_OFF, ONLINE, SAME_OFF, ONLINE],
+    ['NO', false, 'UNSET', true, STANDARD_OFF, ONLINE, CARD_IF, IF_DESK],
+    ['NO', false, 'UNSET', false, STANDARD_OFF, ONLINE, SAME, null],
+    ['UNSET', true, 'YES', true, CASH, null, CARD, null],
+    ['UNSET', true, 'YES', false, CASH, null, SAME, null],
+    ['UNSET', true, 'NO', true, CASH, null, CARD_OFF, ONLINE],
+    ['UNSET', true, 'NO', false, CASH, null, SAME_OFF, ONLINE],
+    ['UNSET', true, 'UNSET', true, CASH, null, CARD_IF, IF_DESK],
+    ['UNSET', true, 'UNSET', false, CASH, null, SAME, null],
+    ['UNSET', false, 'YES', true, STANDARD, null, CARD, null],
+    ['UNSET', false, 'YES', false, STANDARD, null, SAME, null],
+    ['UNSET', false, 'NO', true, STANDARD, null, CARD_OFF, ONLINE],
+    ['UNSET', false, 'NO', false, STANDARD, null, SAME_OFF, ONLINE],
+    ['UNSET', false, 'UNSET', true, STANDARD, null, CARD_IF, IF_DESK],
+    ['UNSET', false, 'UNSET', false, STANDARD, null, SAME, null],
+  ])('location %s, methods %s; service %s, methods %s', (locPay, locHas, svcPay, svcHas, locLine, locNote, svcLine, svcNote) => {
+    const location = settings({ pay_at_clinic: PAY[locPay], desk_methods: locHas ? ['CASH'] : null });
+    const service = settings({ pay_at_clinic: PAY[svcPay], desk_methods: svcHas ? ['CARD'] : null });
+    expect(describeSetting('desk', location, false)).toBe(locLine);
+    expect(deskRemark(false, draftFrom(location))).toBe(locNote);
+    expect(describeSetting('desk', service, true)).toBe(svcLine);
+    expect(deskRemark(true, draftFrom(service))).toBe(svcNote);
+    // Methods are never listed without a remark where nobody can pay at the desk.
+    if ((PAY[svcPay] ?? PAY[locPay]) === false) expect(svcLine).not.toBe(CARD);
+    if (PAY[locPay] === false) expect(locLine).not.toBe(CASH);
   });
 });

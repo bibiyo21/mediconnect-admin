@@ -161,6 +161,18 @@ export const isExtraCharge = (s: Settings) => s.reservation_fee_deductible === f
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** Said with "When the patient cancels": the fee is kept from a patient who does not come, under every rule (design section 6). */
+export const NO_SHOW = 'If the patient does not come, the reservation fee is kept, whichever rule is chosen here.';
+
+/** For a location only: a service that leaves the rule unset follows its location, not the platform. The hours are not fixed yet (D-22). */
+export const STANDARD_DEADLINE = 'If not set, the standard deadline applies: the reservation fee is returned until a deadline before the visit, and kept after that.';
+
+/** What the form says under the desk methods. Each scope is judged by its own choices: a service cannot see what its location chose. */
+export function deskRemark(isMode: boolean, d: Draft): string | null {
+  if (d.payAtClinic === 'false') return 'Not used where patients pay online.';
+  return isMode && d.payAtClinic === '' && d.desk.length ? 'Only used if patients can pay at the clinic.' : null;
+}
+
 export function describeSetting(group: Group, s: Settings, isMode: boolean): string {
   const unset = isMode ? 'Same as the location' : 'Not set (standard)';
   switch (group) {
@@ -170,8 +182,9 @@ export function describeSetting(group: Group, s: Settings, isMode: boolean): str
       return s.pay_at_clinic === null ? unset : s.pay_at_clinic ? 'Yes, patients can pay at the clinic' : 'No, patients pay online';
     case 'desk': {
       const methods = s.desk_methods?.map((m) => DESK_METHODS[m as keyof typeof DESK_METHODS] ?? m).join(', ');
-      if (s.pay_at_clinic === false) return methods ? `${methods} (not used where patients pay online)` : 'Not used where patients pay online';
-      return methods ?? unset;
+      if (s.pay_at_clinic === false) return methods ? `${methods} (not used where patients pay online)` : `${unset}, not used where patients pay online`;
+      // A service that does not choose may belong to a location where patients pay online.
+      return methods && isMode && s.pay_at_clinic === null ? `${methods} (only if patients can pay at the clinic)` : methods ?? unset;
     }
     case 'cancellation':
       if (s.cancellation_rule === null) return unset;

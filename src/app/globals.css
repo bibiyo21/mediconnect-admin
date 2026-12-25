@@ -72,6 +72,7 @@
 .details { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-4); margin: 0; }
 .details dt { color: var(--color-text-muted); }
 .details dd { margin: 0; word-break: break-word; }
+.details dd p { margin: var(--space-1) 0 0; }
 
 .badge { display: inline-flex; align-items: center; padding: 2px var(--space-2); border-radius: var(--radius-full); font-size: var(--font-size-small); font-weight: var(--font-weight-label); background: var(--color-background); color: var(--color-text-secondary); border: var(--size-hairline) solid var(--color-border); }
 .badge--success { background: var(--color-success-soft); color: var(--color-success); border-color: transparent; }

@@ -347,10 +347,11 @@ test('each rule says what a manager would otherwise get wrong, only when it appl
   await open(page);
   await edit(page);
   const kept = form(page).getByText('Only the reservation fee can be kept. A patient gets everything back if they cancel before the clinic has approved the booking, or while it needs a new time because the clinic or doctor changed their schedule.');
-  const online = form(page).getByText('The reservation fee is always paid online. Only the rest can be paid at the clinic.');
+  const online = form(page).getByText('The reservation fee is always paid online. If patients can pay at the clinic, only the rest is paid there.');
   const hmo = form(page).getByText('HMO visits have no reservation fee.');
 
-  await expect(kept).toHaveCount(0);
+  // Not set at a location means the platform's deadline, so the fee can be kept.
+  await expect(kept).toBeVisible();
   await form(page).getByLabel('When the patient cancels').selectOption('FREE');
   await expect(kept).toHaveCount(0);
   await form(page).getByLabel('When the patient cancels').selectOption('NON_REFUNDABLE');
@@ -362,6 +363,9 @@ test('each rule says what a manager would otherwise get wrong, only when it appl
   await form(page).getByLabel('Reservation fee').selectOption('PERCENT');
   await expect(online).toBeVisible();
   await expect(hmo).toBeVisible();
+  // Not set means patients can pay at the clinic too.
+  await form(page).getByLabel('Pay at the clinic').selectOption('');
+  await expect(online).toBeVisible();
   await form(page).getByLabel('Pay at the clinic').selectOption('false');
   await expect(online).toHaveCount(0);
   await expect(hmo).toBeVisible();
@@ -532,4 +536,98 @@ test('a clinic without a manager role gets no link', async ({ page }) => {
   await page.goto(`/clinics/${CLINIC_ID}`);
   await expect(page.getByRole('heading', { name: 'Santos Family Clinic', level: 1 })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('link', { name: 'Booking settings' })).toHaveCount(0);
+});
+
+const STANDARD_DEADLINE = 'If not set, the standard deadline applies: the reservation fee is returned until a deadline before the visit, and kept after that.';
+const NO_SHOW = 'If the patient does not come, the reservation fee is kept, whichever rule is chosen here.';
+const SERVICE = 'Dr. Ana Reyes · Consultation';
+
+test('a location without a cancellation rule says the standard deadline applies; a service that inherits does not; the no-show rule is always said', async ({ page }) => {
+  await setup(page);
+  await open(page);
+  await expect(scope(page).getByText(STANDARD_DEADLINE)).toBeVisible();
+  await expect(scope(page).getByText(NO_SHOW)).toBeVisible();
+  await expect(scope(page, SERVICE).getByText(NO_SHOW)).toBeVisible();
+  await expect(scope(page, SERVICE).getByText('standard deadline')).toHaveCount(0);
+  await scan(page);
+
+  await edit(page);
+  const rule = form(page).getByLabel('When the patient cancels');
+  await expect(form(page).getByText(STANDARD_DEADLINE)).toBeVisible();
+  await expect(form(page).getByText(NO_SHOW)).toBeVisible();
+  for (const value of ['FREE', 'NON_REFUNDABLE']) {
+    await rule.selectOption(value);
+    await expect(form(page).getByText(STANDARD_DEADLINE)).toHaveCount(0);
+    await expect(form(page).getByText(NO_SHOW)).toBeVisible();
+  }
+  await rule.selectOption('FREE');
+  await save(page);
+  await expect(scope(page).getByText('Settings saved.')).toBeVisible();
+  await expect(scope(page).getByText(NO_SHOW)).toBeVisible();
+  await expect(scope(page).getByText('standard deadline')).toHaveCount(0);
+
+  await page.getByRole('button', { name: `Edit settings for ${SERVICE} at Makati branch` }).click();
+  const service = page.getByRole('form', { name: `Booking settings for ${SERVICE} at Makati branch` });
+  await expect(service.getByLabel('When the patient cancels')).toHaveValue('');
+  await expect(service.getByText(NO_SHOW)).toBeVisible();
+  await expect(service.getByText('standard deadline')).toHaveCount(0);
+  await scan(page);
+});
+
+test('a service with its own desk methods says when they count', async ({ page }) => {
+  const own = policy({ scope_type: 'SERVICE_MODE', scope_id: 'mode1', version: 1, effective_from: '2026-12-20T02:00:00+00:00' }, { desk_methods: ['CASH'] });
+  await setup(page, [saved({ pay_at_clinic: false }, 1), own]);
+  const mode = { doctor_service_id: 's1', doctor_profile_id: 'dp1', service_name: 'Consultation', consultation_type: 'IN_PERSON', clinic_location_id: LOCATION, location_name: 'Makati branch', service_mode: 'APPOINTMENT', service_mode_id: 'mode1', effective_from: null };
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/service-modes$/, (r) => r.fulfill(answer([mode])));
+  await open(page);
+  await expect(scope(page)).toContainText('Not set (standard), not used where patients pay online');
+  await expect(scope(page, 'Consultation')).toContainText('Cash (only if patients can pay at the clinic)');
+  await page.getByRole('button', { name: /^Edit settings for .* · Consultation at Makati branch$/ }).click();
+  const service = page.getByRole('form', { name: /· Consultation at Makati branch$/ });
+  await expect(service.getByText('Only used if patients can pay at the clinic.')).toBeVisible();
+  await service.getByLabel('Cash').uncheck();
+  await expect(service.getByText('Only used if patients can pay at the clinic.')).toHaveCount(0);
+  await scan(page);
+});
+
+const conflictBox = (page: Page) => page.getByRole('group', { name: 'Saved somewhere else' });
+
+test('after an ordinary 409 the keyboard goes to the conflict message', async ({ page }) => {
+  const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  let failRead = false;
+  await page.route(LIST, (r) => {
+    if (r.request().method() === 'PUT') {
+      server.current = [saved({ approval_mode: 'MANUAL' }, 2)];
+      failRead = true;
+      return r.fulfill(refuse(409, 'CONCURRENT_MODIFICATION', 'Changed.'));
+    }
+    if (!failRead) return r.fallback();
+    failRead = false;
+    return r.fulfill(refuse(500, 'SERVER_ERROR', 'Server Error'));
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Reservation fee').selectOption('NONE');
+  await form(page).getByRole('button', { name: 'Save settings' }).press('Enter');
+  await expect(page.getByText('We could not read the saved settings.', { exact: false })).toBeVisible();
+  await expect(conflictBox(page)).toBeFocused();
+  // The pressed button goes away with the message it was in.
+  await page.getByRole('button', { name: 'Read the saved settings' }).press('Enter');
+  await expect(page.getByRole('list', { name: 'Changed since you started editing' })).toBeVisible();
+  await expect(conflictBox(page)).toBeFocused();
+  await scan(page);
+});
+
+test('when an extra charge closes the form, the keyboard stays with that location or service', async ({ page }) => {
+  const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  await page.route(LIST, (r) => {
+    if (r.request().method() !== 'PUT') return r.fallback();
+    server.current = [saved(EXTRA, 2)];
+    return r.fulfill(refuse(409, 'CONCURRENT_MODIFICATION', 'Changed.'));
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByRole('button', { name: 'Save settings' }).press('Enter');
+  await expect(scope(page)).toContainText('your changes were not saved');
+  await expect(scope(page)).toBeFocused();
 });

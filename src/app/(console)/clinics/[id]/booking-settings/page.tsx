@@ -2,12 +2,12 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { WriteForm, useHmoWrite } from '@/components/hmo';
 import { Badge, Button, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import {
-  changedGroups, DESK_METHODS, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, NO_SETTINGS, rebaseDraft, toRequest,
+  changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, NO_SETTINGS, NO_SHOW, rebaseDraft, STANDARD_DEADLINE, toRequest,
   type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings,
 } from '@/lib/booking-settings';
 import type { ClinicDetail } from '@/lib/clinics';
@@ -122,12 +122,24 @@ export default function BookingSettingsPage() {
 function Summary({ settings, isMode }: { settings: Settings; isMode: boolean }) {
   return (
     <dl className="details">
-      {GROUP_KEYS.map((g) => <Row key={g} group={g} value={describeSetting(g, settings, isMode)} />)}
+      {GROUP_KEYS.map((g) => (
+        <Row key={g} group={g} value={describeSetting(g, settings, isMode)}>
+          {g === 'cancellation' ? <CancellationRemarks standard={!isMode && settings.cancellation_rule === null} /> : null}
+        </Row>
+      ))}
     </dl>
   );
 }
 
-const Row = ({ group, value }: { group: Group; value: string }) => <><dt>{groupLabel(group)}</dt><dd>{value}</dd></>;
+const Row = ({ group, value, children }: { group: Group; value: string; children?: ReactNode }) => <><dt>{groupLabel(group)}</dt><dd>{value}{children}</dd></>;
+
+/** What a rule's name does not say. `standard` is a location that leaves the rule unset. */
+const CancellationRemarks = ({ standard }: { standard: boolean }) => (
+  <>
+    {standard ? <p className="muted small">{STANDARD_DEADLINE}</p> : null}
+    <p className="muted small">{NO_SHOW}</p>
+  </>
+);
 
 /** The edit in progress: `base` is what the form started from, the version the save names. */
 interface Editing {
@@ -156,15 +168,22 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
   const [notice, setNotice] = useState<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const block = useRef<HTMLDivElement>(null);
   const editButton = useRef<HTMLDivElement>(null);
+  const conflictBox = useRef<HTMLDivElement>(null);
   const wasEditing = useRef(false);
   /** Goes up when the form closes, so a read that was asked for before then cannot open it again. */
   const closed = useRef(0);
 
-  // The keyboard goes back to "Edit" when the form it was in closes.
+  // The keyboard goes back to "Edit" when the form it was in closes, or to this location or service where there is none.
   useEffect(() => {
-    if (!editing && wasEditing.current) editButton.current?.querySelector('button')?.focus();
+    if (!editing && wasEditing.current) (editButton.current?.querySelector('button') ?? block.current)?.focus();
     wasEditing.current = editing !== null;
   }, [editing]);
+
+  // After a 409 the pressed button is disabled or gone: the keyboard goes to what happened, unless the person has moved on.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (conflict && (!active || active === document.body || active.matches(':disabled'))) conflictBox.current?.focus();
+  }, [conflict]);
 
   // To the first field with a problem.
   useEffect(() => {
@@ -263,7 +282,7 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
   const reading = conflict !== null && conflict.changes === null && !conflict.failed;
 
   return (
-    <div className="doc" role="group" aria-labelledby={headingId} ref={block}>
+    <div className="doc" role="group" aria-labelledby={headingId} ref={block} tabIndex={-1}>
       <div className="doc__head">
         <h3 id={headingId} className="doc__title">{title}</h3>
         <span className="muted small">{current.version === 0 ? 'Never saved' : current.effective_from ? `Last saved ${formatDateTime(current.effective_from, timezone)}` : ''}</span>
@@ -271,7 +290,11 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
       {editing ? (
         <>
-          {conflict ? <ConflictNotice conflict={conflict} onRetry={() => void compare(editing)} onDiscard={discard} /> : null}
+          {conflict ? (
+            <div ref={conflictBox} role="group" aria-label="Saved somewhere else" tabIndex={-1}>
+              <ConflictNotice conflict={conflict} onRetry={() => void compare(editing)} onDiscard={discard} />
+            </div>
+          ) : null}
           <WriteForm write={write} label={`Booking settings for ${name}`} submitLabel="Save settings" locked={reading} onSubmit={submit}
             onCancel={(unknown) => { close(); if (unknown) void check(); }}>
             <Fields draft={editing.draft} set={set} isMode={isMode} saved={editing.base.settings}
@@ -336,6 +359,9 @@ function Fields({ draft, set, isMode, saved, error }: {
   const hasFee = draft.feeType === 'FIXED' || draft.feeType === 'PERCENT';
   const followup = draft.followRule === 'REDUCED' || draft.followRule === 'WAIVED';
   const deskError = error('desk', 'desk_methods');
+  const remark = deskRemark(isMode, draft);
+  // Not set at a location is the platform's deadline, after which the fee is kept.
+  const standard = !isMode && draft.cancel === '';
   return (
     <>
       <div className="grid-2">
@@ -362,17 +388,19 @@ function Fields({ draft, set, isMode, saved, error }: {
       </fieldset>
       {deskError ? <p id="desk-error" className="field__error" role="alert">{deskError}</p> : null}
       <p className="muted small">Tick none to leave it {isMode ? 'the same as the location' : 'not set (standard)'}.</p>
-      {draft.payAtClinic === 'false' ? <p className="muted small">Not used where patients pay online.</p> : null}
+      {remark ? <p className="muted small">{remark}</p> : null}
       <SelectField label="When the patient cancels" value={draft.cancel} onChange={(e) => set({ cancel: e.target.value })} error={error('cancel', 'cancellation_rule')}>
         {unset}
         <option value="FREE">The reservation fee is returned</option>
         <option value="NON_REFUNDABLE">The reservation fee is not returned</option>
         {saved.cancellation_rule === 'DEADLINE' ? <option value="DEADLINE">{describeSetting('cancellation', saved, isMode)}</option> : null}
       </SelectField>
-      {draft.cancel === 'NON_REFUNDABLE' || draft.cancel === 'DEADLINE' ? (
+      {standard ? <p className="muted small">{STANDARD_DEADLINE}</p> : null}
+      {standard || draft.cancel === 'NON_REFUNDABLE' || draft.cancel === 'DEADLINE' ? (
         <p className="muted small">Only the reservation fee can be kept. A patient gets everything back if they cancel before the clinic has approved the booking, or while it needs a new time because the clinic or doctor changed their schedule.</p>
       ) : null}
       {saved.cancellation_rule === 'DEADLINE' ? <p className="muted small">The number of hours cannot be changed here. If you save another rule, you cannot choose the deadline again here.</p> : null}
+      <p className="muted small">{NO_SHOW}</p>
       <div className="grid-2">
         <SelectField label="Reservation fee" value={draft.feeType} onChange={(e) => set({ feeType: e.target.value })} error={error('feeType', 'reservation_fee_type')}>
           {unset}
@@ -390,7 +418,7 @@ function Fields({ draft, set, isMode, saved, error }: {
       {hasFee ? (
         <p className="muted small">
           The fee is part of the consultation fee, never an extra charge. <span>HMO visits have no reservation fee.</span>
-          {draft.payAtClinic === 'true' ? <> <span>The reservation fee is always paid online. Only the rest can be paid at the clinic.</span></> : null}
+          {draft.payAtClinic !== 'false' ? <> <span>The reservation fee is always paid online. If patients can pay at the clinic, only the rest is paid there.</span></> : null}
         </p>
       ) : null}
       <SelectField label="Follow-up visits" value={draft.followRule} onChange={(e) => set({ followRule: e.target.value })} error={error('followRule', 'followup_rule')}>
