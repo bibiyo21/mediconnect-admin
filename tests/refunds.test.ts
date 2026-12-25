@@ -130,3 +130,9 @@ describe('review 6P-11 n-5: "settle the rest" for someone connected to the money
     expect(text({ status: 'FAILED' })).not.toContain(OTHER);
   });
 });
+
+describe('the refund reason of a booking the clinic never approved', () => {
+  it('does not claim the clinic declined: it may have gone unanswered or been cancelled while waiting', () => {
+    expect(REFUND_REASONS.BOOKING_NOT_APPROVED).toBe('Booking ended before the clinic approved it');
+  });
+});
