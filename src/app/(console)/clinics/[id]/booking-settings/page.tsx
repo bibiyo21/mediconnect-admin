@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { BookingExample } from '@/components/BookingExample';
 import { WriteForm, useHmoWrite } from '@/components/hmo';
 import { Badge, Button, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, unwrap, userMessage } from '@/lib/api';
@@ -106,10 +107,10 @@ export default function BookingSettingsPage() {
             <h2 id={`loc-${l.policy.scope_id}`} className="card__title">{l.name}</h2>
             {l.active ? null : <Badge>Inactive</Badge>}
           </div>
-          <ScopeSettings clinicId={id} scope={{ type: 'CLINIC_LOCATION', id: l.policy.scope_id }} title="Whole location" name={l.name} timezone={l.timezone} policy={l.policy} onSaved={saved} />
+          <ScopeSettings clinicId={id} scope={{ type: 'CLINIC_LOCATION', id: l.policy.scope_id }} title="Whole location" name={l.name} timezone={l.timezone} policy={l.policy} saves={saves} onSaved={saved} />
           {l.services.length === 0 ? <p className="muted">No doctor’s service here is set up for booking yet, so there is nothing to set per service.</p> : null}
           {l.services.map((s) => (
-            <ScopeSettings key={s.scope.id} clinicId={id} scope={s.scope} title={s.name} name={`${s.name} at ${l.name}`} timezone={s.timezone} policy={policyOf(s.scope, l.policy.scope_id)} onSaved={saved} />
+            <ScopeSettings key={s.scope.id} clinicId={id} scope={s.scope} title={s.name} name={`${s.name} at ${l.name}`} timezone={s.timezone} policy={policyOf(s.scope, l.policy.scope_id)} saves={saves} onSaved={saved} />
           ))}
           {l.services.length > 0 && l.notSetUp ? <p className="muted">Services that are not set up for booking yet are not listed.</p> : null}
         </section>
@@ -150,13 +151,15 @@ interface Editing {
 /** Saved somewhere else first. `changes` is null until the newly saved settings have been read. */
 type Conflict = { changes: { group: Group; was: string; now: string; mine: boolean }[] | null; failed: boolean };
 
-function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved }: {
+function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, onSaved }: {
   clinicId: string;
   scope: Scope;
   title: string;
   name: string;
   timezone: string;
   policy: Policy;
+  /** Goes up with every save on the page: a location's settings reach its services. */
+  saves: number;
   onSaved: () => void;
 }) {
   const write = useHmoWrite();
@@ -314,6 +317,8 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
           )}
         </>
       )}
+      <BookingExample clinicId={clinicId} scope={scope} name={name} draft={editing?.draft ?? null} stamp={`${saves}:${current.version}`}
+        extraCharge={isExtraCharge(current.settings)} onFormErrors={setErrors} />
     </div>
   );
 }

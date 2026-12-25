@@ -631,3 +631,108 @@ test('when an extra charge closes the form, the keyboard stays with that locatio
   await expect(scope(page)).toContainText('your changes were not saved');
   await expect(scope(page)).toBeFocused();
 });
+
+const EXAMPLE = /\/api\/v1\/clinics\/[^/]+\/booking-policies\/example$/;
+const php = (amount: number) => ({ amount, currency: 'PHP' });
+/** Amounts no arithmetic on the sample fee gives, so what is shown can only be the server's. */
+const example = (over: object = {}) => ({
+  scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, source: 'SAVED', settings_enabled: false,
+  consultation_fee: php(65_000), reservation_fee: php(12_345), reservation_fee_reduction: php(0), reservation_fee_deductible: true, total_due: php(65_001),
+  payment_options: [
+    { choice: 'CLINIC', online_due: php(12_346), at_clinic_due: php(52_655) },
+    { choice: 'FULL_ONLINE', online_due: php(65_001), at_clinic_due: php(0) },
+  ],
+  ...over,
+});
+const sampleForm = (page: Page) => page.getByRole('form', { name: 'Example amounts for Makati branch' });
+const openExample = async (page: Page) => {
+  await scope(page).getByText('Example amounts').click();
+  return sampleForm(page);
+};
+const show = (page: Page) => sampleForm(page).getByRole('button', { name: 'Show example' }).click();
+
+test('example amounts for the saved settings come from the server and are not presented as a promise', async ({ page }) => {
+  const server = await setup(page, [saved({ reservation_fee_type: 'PERCENT', reservation_fee_basis_points: 1999, reservation_fee_deductible: true })]);
+  const asked: unknown[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(EXAMPLE, async (r) => { asked.push(r.request().postDataJSON()); await held; await r.fulfill(answer(example())); });
+  await open(page);
+  const sample = await openExample(page);
+  await sample.getByLabel('Sample consultation fee (PHP)').fill('50,00');
+  await show(page);
+  await expect(sample.getByText('Use a period for centavos')).toBeVisible();
+  await sample.getByLabel('Sample consultation fee (PHP)').fill('650');
+  await sample.getByLabel('Sample consultation fee (PHP)').press('Enter');
+  await expect(sample.getByRole('button', { name: 'Show example' })).toHaveAttribute('aria-busy', 'true');
+  release();
+
+  const result = sample.getByRole('region', { name: 'Example' });
+  await expect(result).toContainText('With the saved settings. These settings are not in force: bookings do not use them yet, so this is not what a patient pays today.');
+  await expect(result).toContainText('₱123.45 (part of the consultation fee)');
+  await expect(result).toContainText('₱650.01');
+  await expect(result).toContainText('Pay everything at the clinic (not available to patients yet): ₱123.46 online, ₱526.55 at the clinic');
+  await expect(result).toContainText('Pay everything online: ₱650.01 online, ₱0.00 at the clinic');
+  await expect(result).toContainText('For now, bookings take full payment online only.');
+  await expect(result).toContainText('This is an example, not a check that these settings can be saved.');
+  expect(asked).toEqual([{ scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, consultation_fee: 65_000 }]);
+  expect(server.puts).toEqual([]);
+  await scan(page);
+
+  // Another fee: the old amounts are not left beside it.
+  await sample.getByLabel('Sample consultation fee (PHP)').fill('700');
+  await expect(result).toHaveCount(0);
+  await expect(sample.getByText('Something changed since the last example.')).toBeVisible();
+});
+
+test('example amounts for unsaved changes send the form, save nothing and go out of date with the form', async ({ page }) => {
+  const server = await setup(page);
+  const asked: unknown[] = [];
+  await page.route(EXAMPLE, (r) => {
+    asked.push(r.request().postDataJSON());
+    return r.fulfill(answer(example({ source: 'PROPOSED', settings_enabled: true, reservation_fee_reduction: php(77), payment_options: [] })));
+  });
+  await open(page);
+  await edit(page);
+  await openExample(page);
+  const fee = sampleForm(page).getByLabel('Sample consultation fee (PHP)');
+  await form(page).getByLabel('Reservation fee').selectOption('FIXED');
+  await fee.fill('650');
+  await sampleForm(page).getByLabel('A returning patient who qualifies for the follow-up rule').check();
+  await show(page);
+  await expect(sampleForm(page).getByText('Fix the marked settings above')).toBeVisible();
+  await expect(form(page).getByLabel('Fee amount (PHP)')).toBeFocused();
+  expect(asked).toEqual([]);
+
+  await form(page).getByLabel('Fee amount (PHP)').fill('200');
+  await show(page);
+  const result = sampleForm(page).getByRole('region', { name: 'Example' });
+  await expect(result).toContainText('With your unsaved changes. MediConnect has switched clinic settings on for bookings.');
+  await expect(result).toContainText('Taken off for a follow-up');
+  await expect(result).toContainText('Nothing to pay.');
+  expect(asked).toEqual([{
+    scope_type: 'CLINIC_LOCATION', scope_id: LOCATION, consultation_fee: 65_000, follow_up: true,
+    settings: { reservation_fee_type: 'FIXED', reservation_fee_amount: 20_000, reservation_fee_deductible: true },
+  }]);
+  await scan(page);
+
+  await form(page).getByLabel('Fee amount (PHP)').fill('300');
+  await expect(result).toHaveCount(0);
+  expect(server.puts).toEqual([]);
+});
+
+test('a refused example says why and leaves the settings usable', async ({ page }) => {
+  await setup(page);
+  let status = 429;
+  await page.route(EXAMPLE, (r) => r.fulfill(status === 429 ? refuse(429, 'RATE_LIMITED', 'Too many requests') : refuse(403, 'FORBIDDEN', 'You do not have access to this location.')));
+  await open(page);
+  await openExample(page);
+  await sampleForm(page).getByLabel('Sample consultation fee (PHP)').fill('650');
+  await show(page);
+  await expect(sampleForm(page).getByRole('alert')).toContainText('Too many attempts.');
+  status = 403;
+  await show(page);
+  await expect(sampleForm(page).getByRole('alert')).toContainText('You do not have permission to do this.');
+  await expect(page.getByRole('button', { name: 'Edit settings for Makati branch' })).toBeEnabled();
+  await scan(page);
+});
