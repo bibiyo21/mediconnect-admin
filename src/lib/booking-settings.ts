@@ -21,31 +21,11 @@ export const NO_SETTINGS: Settings = {
 
 export const DESK_METHODS = { CASH: 'Cash', CARD: 'Card', BANK_TRANSFER: 'Bank transfer', OTHER: 'Other' } as const;
 
-/** A scope as the page shows it: the settings in force, and a change set to start later. */
-export type ShownPolicy = Policy & { planned?: { from: string; settings: Settings } };
-
 /**
  * Starts later than now, by the server's clock. The API may date a save a few seconds ahead (two in one second), so, as it does itself,
  * only a start more than a minute away counts.
  */
 export const startsLater = (from: string | null, now: number) => from !== null && Date.parse(from) > now + 60_000;
-
-/** The row that bookings read at `now`: the newest of the scope that has started and has not ended. */
-export function rowInForce(rows: PolicyVersion[], scopeType: string, scopeId: string, now: number): PolicyVersion | undefined {
-  return rows
-    .filter((v) => v.scope_type === scopeType && v.scope_id === scopeId && !startsLater(v.effective_from, now) && (v.effective_until === null || Date.parse(v.effective_until) > now))
-    .sort((a, b) => Date.parse(b.effective_from) - Date.parse(a.effective_from))[0];
-}
-
-/**
- * The list answers with the newest row of a scope even when it starts later. Such a scope shows the row in force instead (nothing set
- * when there is none), with the later one beside it. `history` holds every row of the scope, or all up to its row in force.
- */
-export function shownPolicy(policy: Policy, history: PolicyVersion[], now: number): ShownPolicy {
-  if (!startsLater(policy.effective_from, now)) return policy;
-  const row = rowInForce(history, policy.scope_type, policy.scope_id, now);
-  return { ...policy, effective_from: row?.effective_from ?? null, settings: row?.settings ?? NO_SETTINGS, planned: { from: policy.effective_from!, settings: policy.settings } };
-}
 
 /** Form values: an empty string is "not set here". */
 export interface Draft {
@@ -235,7 +215,7 @@ export function describeSetting(group: Group, s: Settings, isMode: boolean): str
       const pays = s.followup_rule === 'WAIVED' ? 'Pays no reservation fee' : `Pays ${percentText(s.followup_basis_points ?? 0)}% of the reservation fee`;
       const visits = s.followup_applies_to === 'ANY_SERVICE' ? 'for any service' : 'for follow-up services';
       const earlier = s.followup_scope === 'CLINIC' ? 'if the patient had a visit with any doctor at this clinic' : 'if the patient had a visit with the same doctor';
-      return `${pays}, ${visits}, ${earlier}${s.followup_window_days === null ? '' : `, within ${plural(s.followup_window_days, 'day')}`}`;
+      return `${pays}, ${visits}, ${earlier}${s.followup_window_days === null ? ', with no end date' : `, within ${plural(s.followup_window_days, 'day')}`}`;
     }
   }
 }

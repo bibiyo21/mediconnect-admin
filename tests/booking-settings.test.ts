@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedGroups, deskRemark, describeSetting, draftFrom, editedGroup, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, rowInForce, shownPolicy, startsLater, type Policy, type PolicyVersion, type Settings } from '@/lib/booking-settings';
+import { changedGroups, deskRemark, describeSetting, draftFrom, editedGroup, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, startsLater, type Settings } from '@/lib/booking-settings';
 
 /** Clinic booking settings: what is typed, what is sent and what is shown. Synthetic data only. */
 const scope = { type: 'CLINIC_LOCATION', id: 'loc1' } as const;
@@ -79,7 +79,7 @@ describe('words', () => {
     expect(words('followup', { followup_rule: 'WAIVED', followup_applies_to: 'FOLLOW_UP_SERVICES', followup_scope: 'CLINIC', followup_window_days: 1 }))
       .toBe('Pays no reservation fee, for follow-up services, if the patient had a visit with any doctor at this clinic, within 1 day');
     expect(words('followup', { followup_rule: 'REDUCED', followup_basis_points: 5000, followup_applies_to: 'ANY_SERVICE', followup_scope: 'DOCTOR' }))
-      .toBe('Pays 50% of the reservation fee, for any service, if the patient had a visit with the same doctor');
+      .toBe('Pays 50% of the reservation fee, for any service, if the patient had a visit with the same doctor, with no end date');
     expect(words('desk', { desk_methods: ['CASH', 'BANK_TRANSFER'] })).toBe('Cash, Bank transfer');
   });
   it('says that desk methods are not used where patients pay online', () => {
@@ -193,33 +193,18 @@ describe('the desk methods line', () => {
 
 describe('what is in force when a change is planned', () => {
   const now = Date.parse('2026-12-25T00:00:00Z');
-  const row = (effective_from: string, effective_until: string | null = null, over: Partial<PolicyVersion> = {}): PolicyVersion => ({
-    scope_type: 'CLINIC_LOCATION', scope_id: 'l1', clinic_location_id: 'l1', version: 1, effective_from, effective_until, changed_by: null, changed: [], settings: { ...NO_SETTINGS, approval_mode: 'MANUAL' }, ...over,
-  });
-
   it('a save dated a few seconds ahead is not a planned change', () => {
     expect(startsLater('2026-12-25T00:00:30Z', now)).toBe(false);
     expect(startsLater('2026-12-25T00:01:01Z', now)).toBe(true);
     expect(startsLater(null, now)).toBe(false);
   });
 
-  it('takes the newest row of the scope that has started and not ended', () => {
-    const open = row('2026-01-01T00:00:00Z');
-    const ended = row('2026-06-01T00:00:00Z', '2026-07-01T00:00:00Z');
-    const later = row('2027-01-01T00:00:00Z');
-    const other = row('2026-12-01T00:00:00Z', null, { scope_id: 'l2' });
-    const service = row('2026-12-02T00:00:00Z', null, { scope_type: 'SERVICE_MODE' });
-    expect(rowInForce([later, service, other, ended, open], 'CLINIC_LOCATION', 'l1', now)).toBe(open);
-    // Ending exactly now is ended, as the API reads it.
-    expect(rowInForce([row('2026-01-01T00:00:00Z', '2026-12-25T00:00:00Z')], 'CLINIC_LOCATION', 'l1', now)).toBeUndefined();
-  });
+});
 
-  it('shows the row in force with the planned one beside it, and leaves any other scope alone', () => {
-    const listed: Policy = { scope_type: 'CLINIC_LOCATION', scope_id: 'l1', clinic_location_id: 'l1', version: 2, effective_from: '2027-01-01T00:00:00Z', settings: { ...NO_SETTINGS, approval_mode: 'AUTO' } };
-    const shown = shownPolicy(listed, [row('2027-01-01T00:00:00Z'), row('2026-01-01T00:00:00Z')], now);
-    expect(shown).toMatchObject({ version: 2, effective_from: '2026-01-01T00:00:00Z', settings: { approval_mode: 'MANUAL' }, planned: { from: '2027-01-01T00:00:00Z', settings: { approval_mode: 'AUTO' } } });
-    expect(shownPolicy(listed, [], now)).toMatchObject({ effective_from: null, settings: NO_SETTINGS });
-    const current = { ...listed, effective_from: '2026-12-01T00:00:00Z' };
-    expect(shownPolicy(current, [], now)).toBe(current);
+describe('a follow-up reduction with no period', () => {
+  const rule: Settings = { ...NO_SETTINGS, followup_rule: 'WAIVED', followup_applies_to: 'ANY_SERVICE', followup_scope: 'DOCTOR' };
+  it('is said to have no end date', () => {
+    expect(describeSetting('followup', rule, false)).toMatch(/with the same doctor, with no end date$/);
+    expect(describeSetting('followup', { ...rule, followup_window_days: 30 }, false)).toMatch(/within 30 days$/);
   });
 });

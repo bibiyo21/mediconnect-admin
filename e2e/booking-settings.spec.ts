@@ -411,7 +411,7 @@ test('each rule says what a manager would otherwise get wrong, only when it appl
   await expect(hmo).toHaveCount(0);
 
   await form(page).getByLabel('Follow-up visits').selectOption('WAIVED');
-  await expect(form(page).getByLabel('Within how many days (optional)')).toHaveAccessibleDescription('Counts completed appointments only, not walk-ins. Leave empty for no time limit.');
+  await expect(form(page).getByLabel('Within how many days (optional)')).toHaveAccessibleDescription('Counts completed appointments only, not walk-ins. Leave empty and the reduction has no end date.');
   await scan(page);
 });
 
@@ -835,20 +835,20 @@ test('a wrong sample fee takes the keyboard to it, and the amounts of a good one
   await expect(live).toContainText('Total the patient pays');
 });
 
-/** A hand-made change that starts in 2027, on top of the list: the server lists it as the newest row. */
-async function planned(page: Page) {
+/** A hand-made change that starts in 2027: the list shows what is in force now and names the later one in `planned`. */
+async function planned(page: Page, nothingBefore = false) {
   const inForce = version({ version: 2, effective_from: '2026-12-20T02:00:00+00:00', changed: ['approval_mode'], settings: { ...none, approval_mode: 'MANUAL' } });
   const next = version({ version: 3, effective_from: '2027-01-05T00:00:00+00:00', changed_by: null, changed: ['approval_mode'], settings: { ...none, approval_mode: 'AUTO' } });
   const older = version({ version: 1, effective_from: '2026-12-01T02:00:00+00:00', changed: ['pay_at_clinic'] });
-  const server = await setup(page, [policy({ version: 3, effective_from: next.effective_from }, next.settings)]);
-  server.history = [next, inForce, older];
+  const server = await setup(page, [policy(
+    { version: 3, effective_from: nothingBefore ? null : inForce.effective_from, planned: { from: next.effective_from, settings: next.settings } },
+    nothingBefore ? none : inForce.settings,
+  )]);
+  server.history = nothingBefore ? [next] : [next, inForce, older];
   // Before the planned start, whatever day the test runs.
   await page.clock.setFixedTime(new Date('2026-12-25T00:00:00Z'));
   return server;
 }
-
-/** The server says what time it is: before the planned start, whatever this computer's clock says. */
-const at = (page: Page, date: string) => page.route(LIST, async (r) => r.fulfill({ ...answer<Data<'/clinics/{clinicId}/booking-policies'>>([policy({ version: 3, effective_from: '2027-01-05T00:00:00+00:00' }, { approval_mode: 'AUTO' })]), headers: { date: new Date(date).toUTCString(), 'access-control-expose-headers': 'Date' } }));
 
 test('a planned change is said to start later; what is in force now is shown, and it cannot be edited here', async ({ page }) => {
   await planned(page);
@@ -873,37 +873,27 @@ test('a planned change is said to start later; what is in force now is shown, an
   await scan(page);
 });
 
-test('the server’s clock, not this computer’s, says whether a change has started', async ({ page }) => {
-  await planned(page);
-  await at(page, '2027-01-06T00:00:00Z');
-  await open(page);
-  await expect(scope(page)).toContainText('Confirmed automatically');
-  await expect(scope(page).getByText('A change is planned.', { exact: false })).toHaveCount(0);
-  await expect(scope(page).getByRole('button', { name: /^Edit settings/ })).toBeVisible();
-});
-
 test('a planned change with nothing before it shows nothing as in force', async ({ page }) => {
-  const server = await planned(page);
-  server.history = server.history.slice(0, 1);
+  await planned(page, true);
   await open(page);
   await expect(scope(page).getByRole('group', { name: 'In force now' })).toContainText('Not set (standard)');
   await expect(scope(page).getByRole('group', { name: 'In force now' })).not.toContainText('Confirmed automatically');
   await expect(scope(page)).toContainText('Nothing saved is in force yet');
 });
 
-test('the row in force is found on a later page of the history', async ({ page }) => {
-  const server = await planned(page);
-  const [next, inForce] = server.history;
+test('a planned change is read from the list itself: the history is asked for once, for the history', async ({ page }) => {
+  await planned(page);
   const asked: (string | null)[] = [];
-  await page.route(HISTORY, (r) => {
-    const query = new URL(r.request().url()).searchParams;
-    if (query.get('per_page') !== '100') return r.fallback();
-    asked.push(query.get('page'));
-    return r.fulfill(paged(query.get('page') === '2' ? [inForce] : [next], Number(query.get('page')), 2));
-  });
+  page.on('request', (r) => { if (HISTORY.test(r.url())) asked.push(new URL(r.url()).searchParams.get('per_page')); });
   await open(page);
-  await expect(scope(page).getByRole('group', { name: 'In force now' })).toContainText('The clinic approves each booking');
-  expect(asked).toContain('2');
+  await expect(page.getByRole('list', { name: 'Changes' })).toBeVisible();
+  expect(asked.filter((n) => n === '100')).toEqual([]);
+});
+
+test('an empty follow-up period is said to have no end date', async ({ page }) => {
+  await setup(page, [saved({ followup_rule: 'WAIVED', followup_applies_to: 'ANY_SERVICE', followup_scope: 'DOCTOR' })]);
+  await open(page);
+  await expect(scope(page)).toContainText('with no end date');
 });
 
 test('after a save the history marks the new row as the one in force', async ({ page }) => {

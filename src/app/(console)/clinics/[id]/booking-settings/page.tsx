@@ -8,8 +8,8 @@ import { WriteForm, useHmoWrite } from '@/components/hmo';
 import { Badge, Button, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, formatDateTime, serverNow, unwrap, userMessage } from '@/lib/api';
 import {
-  changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, NO_SETTINGS, NO_SHOW, rebaseDraft, rowInForce, shownPolicy, STANDARD_DEADLINE,
-  startsLater, toRequest, type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings, type ShownPolicy,
+  changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, NO_SETTINGS, NO_SHOW, rebaseDraft, STANDARD_DEADLINE,
+  startsLater, toRequest, type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings,
 } from '@/lib/booking-settings';
 import { saveRefusal } from '@/lib/booking-example';
 import type { ClinicDetail } from '@/lib/clinics';
@@ -26,24 +26,13 @@ interface Named {
 
 const scopeKey = (type: string, id: string) => `${type}:${id}`;
 
-const readHistory = async (clinicId: string, page: number, perPage?: number) => {
-  const result = await api.GET('/clinics/{clinicId}/booking-policies/history', { params: { path: { clinicId }, query: { page, per_page: perPage } } });
+const readHistory = async (clinicId: string, page: number) => {
+  const result = await api.GET('/clinics/{clinicId}/booking-policies/history', { params: { path: { clinicId }, query: { page } } });
   return { rows: unwrap(result) as unknown as PolicyVersion[], meta: (result.data as unknown as { meta: { page: number; last_page: number; total: number } }).meta };
 };
 
-/** The settings in force. The history is read, page by page, only while a scope with a later start has not shown its row in force. */
-async function readPolicies(clinicId: string): Promise<ShownPolicy[]> {
-  const policies = unwrap(await api.GET('/clinics/{clinicId}/booking-policies', { params: { path: { clinicId } } })) as unknown as Policy[];
-  const now = serverNow();
-  let waiting = policies.filter((p) => startsLater(p.effective_from, now));
-  const history: PolicyVersion[] = [];
-  for (let page = 1; waiting.length; page += 1) {
-    const { rows, meta } = await readHistory(clinicId, page, 100);
-    history.push(...rows);
-    waiting = page < meta.last_page ? waiting.filter((p) => !rowInForce(history, p.scope_type, p.scope_id, now)) : [];
-  }
-  return policies.map((p) => shownPolicy(p, history, now));
-}
+/** The settings in force, each with the change set to start later, if any. */
+const readPolicies = async (clinicId: string) => unwrap(await api.GET('/clinics/{clinicId}/booking-policies', { params: { path: { clinicId } } })) as Policy[];
 
 export default function BookingSettingsPage() {
   const { id } = useParams<{ id: string }>();
@@ -108,7 +97,7 @@ export default function BookingSettingsPage() {
     const location = locations.find((l) => l.policy.scope_id === v.clinic_location_id);
     return { scope: { type: 'SERVICE_MODE', id: v.scope_id }, name: `A service that is no longer offered (${location?.name ?? 'Location'})`, timezone: location?.timezone ?? 'Asia/Manila' };
   };
-  const policyOf = (scope: Scope, locationId: string): ShownPolicy =>
+  const policyOf = (scope: Scope, locationId: string): Policy =>
     policies.find((p) => p.scope_type === scope.type && p.scope_id === scope.id)
     ?? { scope_type: scope.type, scope_id: scope.id, clinic_location_id: locationId, version: 0, effective_from: null, settings: NO_SETTINGS };
   const saved = () => setSaves((n) => n + 1);
@@ -198,7 +187,7 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, 
   title: string;
   name: string;
   timezone: string;
-  policy: ShownPolicy;
+  policy: Policy;
   onShown: (key: string, from: string | null) => void;
   /** Goes up with every save on the page: a location's settings reach its services. */
   saves: number;
@@ -206,7 +195,7 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, 
 }) {
   const write = useHmoWrite();
   const isMode = scope.type === 'SERVICE_MODE';
-  const [current, setCurrent] = useState<ShownPolicy>(policy);
+  const [current, setCurrent] = useState<Policy>(policy);
   useEffect(() => onShown(scopeKey(scope.type, scope.id), current.effective_from), [onShown, scope.type, scope.id, current.effective_from]);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [errors, setErrors] = useState<DraftErrors>({});
@@ -236,7 +225,7 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, 
     block.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [errors, write.error]);
 
-  const read = async (): Promise<ShownPolicy> =>
+  const read = async (): Promise<Policy> =>
     (await readPolicies(clinicId)).find((p) => p.scope_type === scope.type && p.scope_id === scope.id) ?? { ...policy, version: 0, effective_from: null, settings: NO_SETTINGS };
 
   const close = () => {
@@ -497,7 +486,7 @@ function Fields({ draft, set, isMode, saved, error }: {
             <option value="DOCTOR">The same doctor</option>
             <option value="CLINIC">Any doctor at this clinic</option>
           </SelectField>
-          <TextField label="Within how many days (optional)" inputMode="numeric" hint="Counts completed appointments only, not walk-ins. Leave empty for no time limit." value={draft.followDays} onChange={(e) => set({ followDays: e.target.value })} error={error('followDays')} />
+          <TextField label="Within how many days (optional)" inputMode="numeric" hint="Counts completed appointments only, not walk-ins. Leave empty and the reduction has no end date." value={draft.followDays} onChange={(e) => set({ followDays: e.target.value })} error={error('followDays')} />
         </div>
       ) : null}
     </>
