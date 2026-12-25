@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { paths } from '@mediconnect/api-client';
-import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
+import { admin, axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
 import { type Data } from '../tests/contract';
 
 /** Clinic member invitations (HAG-125): the clinic invites, sees what is waiting, and withdraws. Synthetic data only. */
@@ -263,5 +263,57 @@ for (const { field, label, message } of [
     // Another kind of contact starts without the earlier refusal.
     await staff.getByLabel('Invite by').selectOption('email');
     await expect(staff.getByText(message)).toHaveCount(0);
+  });
+}
+
+type Management = Data<'/clinics/{clinicId}/management'>;
+const MANAGEMENT = /\/api\/v1\/clinics\/[^/]+\/management$/;
+const HERE = '01a1ec01-0000-7000-8000-00000000l001';
+
+/** As the server answers someone whose membership covers one location: no clinic-wide ability, their own row in the list. */
+async function limited(page: Page, row: Partial<Management['members'][number]>) {
+  await mockApi(page, { roles: [row.member_role === 'CLINIC_STAFF' ? 'CLINIC_STAFF' : 'CLINIC_MANAGER'] });
+  const read = page.waitForResponse((r) => MANAGEMENT.test(r.url()));
+  await page.goto(CLINIC);
+  const { data } = (await (await read).json()) as { data: Management };
+  const clinic: Management = {
+    ...data,
+    locations: [...data.locations, { ...data.locations[0], id: '01a1ec01-0000-7000-8000-00000000l002', name: 'Cebu branch', operating_hours: [], services: [] }],
+    members: [...data.members, { id: 'm2', user_id: admin.id, name: 'Mara Uy', email: 'mara.uy@example.test', mobile_masked: null, member_role: 'CLINIC_MANAGER', clinic_location_id: HERE, joined_at: '2026-11-18T02:00:00Z', ...row }],
+    abilities: { update: false, manage_hours: false, manage_staff: false, manage_doctors: false },
+  };
+  await page.route(MANAGEMENT, (r) => r.fulfill(answer<Management>(clinic, {})));
+  await page.route(MEMBERS, (r) => r.fulfill(answer<Data<'/clinics/{clinicId}/members', 'post'>>(clinic, {})));
+  await page.route(LIST, (r) => r.fulfill(answer<Invitation[]>([waiting('dan.lim@example.test')], one)));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Cebu branch' })).toBeVisible();
+  return page.getByRole('region', { name: 'Staff', exact: true });
+}
+
+test('a manager of one location invites for that location only', async ({ page }) => {
+  const bodies = sentBodies(page);
+  const staff = await limited(page, {});
+  const where = staff.getByLabel('Where they work');
+  await expect(where.locator('option')).toHaveText(['Makati branch']);
+  await expect(staff.getByRole('list', { name: 'Waiting invitations' })).toContainText('dan.lim@example.test');
+  await expect(page.getByText('You can view this clinic.', { exact: false })).toHaveCount(0);
+  // Removing people stays as it was: only for the whole clinic.
+  await expect(staff.getByRole('button', { name: /^Remove/ })).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+  await invite(page, 'eva.go@example.test');
+  await expect(staff.getByText(SAVED, { exact: true })).toBeVisible();
+  expect(bodies).toEqual([{ email: 'eva.go@example.test', member_role: 'CLINIC_STAFF', clinic_location_id: HERE }]);
+});
+
+for (const [who, row] of [
+  ['front desk staff of one location', { member_role: 'CLINIC_STAFF' }],
+  ['someone who only sees another manager’s row', { user_id: 'u9' }],
+] as const) {
+  test(`${who} gets no invitation form`, async ({ page }) => {
+    const staff = await limited(page, row);
+    await expect(staff.getByRole('list', { name: 'Staff members' })).toContainText('Mara Uy');
+    await expect(staff.getByRole('button', { name: 'Invite staff member' })).toHaveCount(0);
+    await expect(page.getByText('You can view this clinic.', { exact: false })).toBeVisible();
   });
 }

@@ -30,6 +30,7 @@ export default function ClinicPage() {
     setNotice(message);
   };
   const can = shown.abilities;
+  const mayInvite = can.manage_staff || inviteLocations(shown, account?.id).length > 0;
   // A failed read keeps what is on screen.
   const reread = async () => {
     try {
@@ -44,7 +45,7 @@ export default function ClinicPage() {
       <p><Link href="/clinics">← All clinics</Link></p>
       <PageHeader title={shown.name} description={`${shown.organization.name} · ${shown.organization.organization_type.replace('_', ' ').toLowerCase()}`} actions={shown.status === 'ACTIVE' ? <Badge tone="success">Active</Badge> : <Badge>Inactive</Badge>} />
       {notice ? <Notice tone="success">{notice}</Notice> : null}
-      {!can.update && !can.manage_hours && !can.manage_staff && !can.manage_doctors ? <Notice>You can view this clinic. Changes are made by its managers.</Notice> : null}
+      {!can.update && !can.manage_hours && !mayInvite && !can.manage_doctors ? <Notice>You can view this clinic. Changes are made by its managers.</Notice> : null}
 
       <ClinicDetails clinic={shown} onDone={done} />
       {/* hmos.manage_accreditation: managers of this clinic and platform admins. */}
@@ -290,6 +291,15 @@ function Holidays({ clinic, onDone }: { clinic: ClinicDetail; onDone: Done }) {
   );
 }
 
+/**
+ * Where this person may invite staff. `abilities` speaks for the whole clinic only; a manager of some locations is named, with each of them, in their
+ * own rows of the member list (membership is the access, D-17). The server checks every invitation again.
+ */
+function inviteLocations(clinic: ClinicDetail, accountId: string | undefined): ClinicLocation[] {
+  if (clinic.abilities.manage_staff) return clinic.locations;
+  return clinic.locations.filter((l) => clinic.members.some((m) => m.user_id === accountId && m.member_role === 'CLINIC_MANAGER' && m.clinic_location_id === l.id));
+}
+
 /** Adding someone only invites them: they join when they accept (HAG-125). */
 function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onDone: Done; onRead: (clinic: ClinicDetail) => void; onReread: () => void }) {
   const [by, setBy] = useState<'email' | 'mobile'>('email');
@@ -298,6 +308,11 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
   const [role, setRole] = useState('CLINIC_STAFF');
   const [locationId, setLocationId] = useState('');
   const { error, busy, run, clear } = useAction();
+  const { account } = useSession();
+  const wide = clinic.abilities.manage_staff;
+  const places = inviteLocations(clinic, account?.id);
+  // Without "Every location", the first of their own stands until another is chosen.
+  const place = wide || places.some((l) => l.id === locationId) ? locationId : (places[0]?.id ?? '');
   // The fields that are on screen, so a refusal of one of them is said there and not at the top.
   const fields = [by, 'member_role', 'clinic_location_id'];
   const form = useRef<HTMLFormElement>(null);
@@ -317,7 +332,7 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
         onRead(unwrap(await api.POST('/clinics/{clinicId}/members', {
           params: { path: { clinicId: clinic.id } },
           // No location is every location.
-          body: { ...contact, member_role: role as 'CLINIC_STAFF', ...(locationId ? { clinic_location_id: locationId } : {}) },
+          body: { ...contact, member_role: role as 'CLINIC_STAFF', ...(place ? { clinic_location_id: place } : {}) },
         })) as ClinicDetail);
         setEmail('');
         setMobile('');
@@ -357,7 +372,7 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
           ))}
         </ul>
       )}
-      {clinic.abilities.manage_staff ? (
+      {wide || places.length > 0 ? (
         <>
           {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
           <form className="filters" ref={form} onSubmit={invite}>
@@ -373,9 +388,9 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
               <option value="CLINIC_STAFF">Staff (front desk)</option>
               <option value="CLINIC_MANAGER">Manager</option>
             </SelectField>
-            <SelectField label="Where they work" value={locationId} onChange={(e) => setLocationId(e.target.value)} error={fieldError(error, 'clinic_location_id')}>
-              <option value="">Every location</option>
-              {clinic.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            <SelectField label="Where they work" value={place} onChange={(e) => setLocationId(e.target.value)} error={fieldError(error, 'clinic_location_id')}>
+              {wide ? <option value="">Every location</option> : null}
+              {places.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </SelectField>
             <Button type="submit" variant="secondary" loading={busy === 'add'}>Invite staff member</Button>
           </form>
