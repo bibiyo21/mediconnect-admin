@@ -22,7 +22,7 @@ const row = (extra: Partial<Row> = {}): Row => ({
 });
 
 const visit = (extra: Partial<Detail> = {}): Detail => ({
-  ...appointment, status: 'COMPLETED', needs_rescheduling: false, payer_type: 'HMO', has_open_reschedule_proposal: false, history: [], reschedule_proposal: null,
+  ...appointment, status: 'COMPLETED', needs_rescheduling: false, payer_type: 'HMO', has_open_reschedule_proposal: false, reservation_fee_waived_by_clinic: false, history: [], reschedule_proposal: null,
   allowed_actions: ['record_clinic_payment'], doctor_service_mode_id: 'mode1', clinic_payment: null,
   coverage: { id: 'cv1', status: 'REJECTED', loa_required: false, checked_at: '2027-01-10T01:00:00Z', self_pay_consented: true, blocking_reason: null }, ...extra,
 });

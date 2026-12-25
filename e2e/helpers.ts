@@ -103,7 +103,7 @@ export const appointment = {
   location: { id: '01a1ec01-0000-7000-8000-00000000l001', name: 'Makati branch', clinic_id: '01a1ec01-0000-7000-8000-00000000c001', clinic_name: 'Santos Family Clinic' },
   service: { id: 'ds1', name: 'Consultation' }, payer_type: 'SELF_PAY', fee: { amount: 50_000, currency: 'PHP' }, hold_expires_at: null,
   cancelled_by_party: null, cancellation_reason: null, refund_eligibility: null, needs_rescheduling: true, checked_in_at: null,
-  has_open_reschedule_proposal: false,
+  has_open_reschedule_proposal: false, reservation_fee_waived_by_clinic: false,
 } satisfies Schema<'AppointmentResource'>;
 const slot = (n: number, starts: string, mode = 'mode1'): Schema<'AvailabilitySlotResource'> => ({
   slot_id: `01a1ef01-0000-7000-8000-00000000500${n}`, starts_at: starts, ends_at: starts, local_date: starts.slice(0, 10), timezone: 'Asia/Manila',

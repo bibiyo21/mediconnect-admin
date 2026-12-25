@@ -122,6 +122,7 @@ export const REFUND_REASONS: Record<Refund['reason_code'], string> = {
   LATE_PAYMENT_SLOT_LOST: 'Late payment, time already taken',
   CAPTURE_ON_CANCELLED_BOOKING: 'Payment taken for a cancelled booking',
   PAYMENT_CANCELLED_BY_PAYER: 'Money arrived for a payment the payer had cancelled',
+  BOOKING_NOT_APPROVED: 'The clinic did not approve the booking',
   SERVICE_ISSUE: 'Service issue',
   ADMIN: 'Raised by an administrator',
 };
