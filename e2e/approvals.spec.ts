@@ -182,6 +182,9 @@ test('no answer: the booking is read again before it can be sent again, with the
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect.poll(() => server.reads).toBe(reads + 1);
   await expect(approveButton(page)).toHaveCount(0);
+  // The pressed button is gone with the dialog: the keyboard goes to what happened.
+  await expect(page.locator('.outcome')).toContainText('We got no answer from the server.');
+  await expect(page.locator('.outcome')).toBeFocused();
   await scan(page);
   server.reply = null;
   await page.getByRole('button', { name: 'Try approval again' }).click();

@@ -166,6 +166,7 @@ export default function Appointment() {
         // The booking is read again before an approval or decline can be sent a second time.
         if (answering && sent && outcomeUnknown(e)) {
           setOpen(null);
+          setOutcome({ tone: 'warning', text: 'We got no answer from the server. Check the booking below before doing anything else.' });
           reload();
         }
       }
