@@ -6,6 +6,7 @@ import { Badge, Button, PageHeader, SelectField, StateMessage, TextField } from 
 import { useNow, useWaiting } from '@/components/waiting';
 import { AnswerBy, WaitingBookings } from '@/components/WaitingBookings';
 import { api, formatDateTime, unwrap, userMessage } from '@/lib/api';
+import { expiryText, paidOnlineText } from '@/lib/booking-fees';
 import { addDays, APPOINTMENT_STATUS, manilaToday, patientName, type Appointment, type AppointmentStatus } from '@/lib/appointments';
 import type { ClinicDetail, ClinicSummary } from '@/lib/clinics';
 import { useLoad } from '@/lib/useLoad';
@@ -117,6 +118,8 @@ function Queue({ clinics }: { clinics: ClinicSummary[] }) {
                       {a.needs_rescheduling ? <Badge tone="warning">Needs a new time</Badge> : null}
                     </div>
                     {a.confirm_by ? <div className="muted small"><AnswerBy appointment={a} now={now} /></div> : null}
+                    {paidOnlineText(a) ? <div className="muted small">{paidOnlineText(a)}</div> : null}
+                    {expiryText(a) ? <div className="muted small">{expiryText(a)}</div> : null}
                   </td>
                   <td>{a.doctor.display_name} <span className="muted">· {a.service.name}</span></td>
                   <td>{a.location?.name ?? 'Online'}</td>

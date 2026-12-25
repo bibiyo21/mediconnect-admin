@@ -58,3 +58,9 @@ export const anAccount = (over: Partial<Schema<'AccountResource'>> = {}): Schema
   id: '01a1ec01-0000-7000-8000-00000000a001', email: 'admin@example.test', mobile_masked: null, email_verified: true, mobile_verified: false, status: 'ACTIVE',
   locale: 'en', roles: ['ADMIN'], profile: { first_name: 'Ada', middle_name: null, last_name: 'Admin' }, ...over,
 });
+
+/**
+ * The server also offers `waive_fee` in `allowed_actions` (booking fees increment 12), which the published list leaves out
+ * (backend AppointmentDetailResource, backend ea3e885). Drop this once the contract names it.
+ */
+export type WithWaive<T extends { allowed_actions: string[] }> = Omit<T, 'allowed_actions'> & { allowed_actions: (T['allowed_actions'][number] | 'waive_fee')[] };

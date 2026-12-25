@@ -6,6 +6,7 @@ import { Badge, Button, Card, Notice } from '@/components/ui';
 import { useWaiting } from '@/components/waiting';
 import { formatDateTime } from '@/lib/api';
 import { countText, timeLeft } from '@/lib/approvals';
+import { paidOnlineText, RETURNED_TEXT } from '@/lib/booking-fees';
 import { patientName, type Appointment } from '@/lib/appointments';
 
 /** "Answer by 10 Jan 2027, 9:00 AM (Asia/Manila), 5 hours left". */
@@ -52,6 +53,7 @@ export function WaitingBookings({ severalClinics }: { severalClinics: boolean })
               </div>
               {a.needs_rescheduling ? <p><Badge tone="warning">Needs a new time</Badge></p> : null}
               <p><AnswerBy appointment={a} now={now} /></p>
+              {paidOnlineText(a) ? <p>{paidOnlineText(a)} {RETURNED_TEXT}</p> : null}
               <p className="muted small">{[a.doctor.display_name, a.service.name, severalClinics ? a.location?.clinic_name : null, a.location?.name ?? 'Online'].filter(Boolean).join(' · ')}</p>
               <p><Link href={`/appointments/${a.id}`} className="button-link" aria-label={`Review and answer booking ${a.reference_code}`}>Review and answer</Link></p>
             </li>
