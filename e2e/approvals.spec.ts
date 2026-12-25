@@ -552,3 +552,26 @@ test('another account signing in during an answer never sees the earlier count, 
   await expect(nav(page)).toHaveText('Appointments');
   await expect(page.getByText('Booking approved')).toHaveCount(0);
 });
+
+test('when every listed booking has passed and others wait, the card stays and Refresh lists them (W-10)', async ({ page }) => {
+  await page.clock.install();
+  const soon = later(2 * 60_000 + 55_000);
+  const server = await setup(page, { confirm_by: soon });
+  server.others = more(21, (i) => (i < 19 ? { confirm_by: soon } : {}));
+  await page.goto('/appointments');
+  await expect(page.getByRole('region', { name: 'Waiting for your answer (22)' }).getByRole('listitem')).toHaveCount(20, { timeout: 60_000 });
+  await page.clock.fastForward('04:00');
+  const left = page.getByRole('region', { name: 'Waiting for your answer (2)' });
+  await expect(left.getByText('There are more. Refresh to see them.')).toBeVisible();
+  await expect(left.getByRole('listitem')).toHaveCount(0);
+  await expect(nav(page)).toHaveText('Appointments (2 to answer)');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await scan(page);
+  // What the server answers by then: the passed ones are gone.
+  server.booking = { ...server.booking, status: 'EXPIRED', confirm_by: undefined, allowed_actions: [] };
+  server.others = server.others.slice(19);
+  await left.getByRole('button', { name: 'Refresh' }).press('Enter');
+  await expect(left.getByRole('listitem')).toHaveCount(2);
+  await expect(left.getByText('There are more.', { exact: false })).toHaveCount(0);
+  await expect(left.getByRole('link', { name: 'Review and answer booking MC-W019' })).toBeFocused();
+});

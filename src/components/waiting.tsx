@@ -29,11 +29,13 @@ export interface Waiting {
   /** The server's time the numbers above are judged at. */
   now: number;
   refresh: () => void;
+  /** A Refresh that has no answer yet. */
+  refreshing: boolean;
 }
 
 const UNKNOWN = { count: null, atLeast: false, rows: null, more: false };
 
-export const WaitingContext = createContext<Waiting>({ ...UNKNOWN, unchecked: false, now: 0, refresh: () => {} });
+export const WaitingContext = createContext<Waiting>({ ...UNKNOWN, unchecked: false, now: 0, refresh: () => {}, refreshing: false });
 export const useWaiting = () => useContext(WaitingContext);
 
 /**
@@ -68,6 +70,7 @@ export function useWaitingBookings(pathname: string, enabled: boolean): Waiting 
   const [failed, setFailed] = useState(false);
   const [seen, setSeen] = useState(false);
   const [asked, setAsked] = useState(0);
+  const [settled, setSettled] = useState(0);
   const { refresh: checkSession } = useSession();
   const now = useNow(Boolean(data?.count), data);
   useEffect(() => {
@@ -91,7 +94,10 @@ export function useWaitingBookings(pathname: string, enabled: boolean): Waiting 
           setFailed(true);
           if (error instanceof ApiError && error.status === 401) void checkSession();
         })
-        .finally(() => clearTimeout(limit));
+        .finally(() => {
+          clearTimeout(limit);
+          if (current === mine) setSettled(asked);
+        });
     };
     const onVisible = () => { if (document.visibilityState === 'visible') load(); };
     load();
@@ -105,5 +111,5 @@ export function useWaitingBookings(pathname: string, enabled: boolean): Waiting 
   }, [pathname, enabled, asked, checkSession]);
 
   const refresh = useCallback(() => setAsked((n) => n + 1), []);
-  return { ...(data ? waitingNow(data, now) : UNKNOWN), unchecked: failed && seen, now, refresh };
+  return { ...(data ? waitingNow(data, now) : UNKNOWN), unchecked: failed && seen, now, refresh, refreshing: asked !== settled };
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect, useRef } from 'react';
 import { Badge, Button, Card, Notice } from '@/components/ui';
 import { useWaiting } from '@/components/waiting';
 import { formatDateTime } from '@/lib/api';
@@ -19,7 +20,15 @@ export function AnswerBy({ appointment, now }: { appointment: Pick<Appointment, 
  * wait. Each names its clinic when the person works at several: two locations can have the same name.
  */
 export function WaitingBookings({ severalClinics }: { severalClinics: boolean }) {
-  const { count, atLeast, rows, more, unchecked, now, refresh } = useWaiting();
+  const { count, atLeast, rows, more, unchecked, now, refresh, refreshing } = useWaiting();
+  // Refresh goes away once bookings are listed again: the keyboard goes to the first of them.
+  const list = useRef<HTMLUListElement>(null);
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (!pressed.current || !rows?.length) return;
+    pressed.current = false;
+    list.current?.querySelector('a')?.focus();
+  }, [rows]);
   const note = unchecked ? (
     <Notice>
       <div className="stack">
@@ -28,12 +37,12 @@ export function WaitingBookings({ severalClinics }: { severalClinics: boolean })
       </div>
     </Notice>
   ) : null;
-  if (count === null || !rows?.length) return note;
+  if (count === null || !rows || (rows.length === 0 && count === 0)) return note;
   return (
     <>
       <Card title={`Waiting for your answer (${countText(count, atLeast)})`}>
         <p className="muted small">A booking that nobody answers in time expires, and the time is released.</p>
-        <ul className="doc-list">
+        <ul className="doc-list" ref={list}>
           {rows.map((a) => (
             <li key={a.id} className="doc">
               <div className="doc__head">
@@ -47,7 +56,12 @@ export function WaitingBookings({ severalClinics }: { severalClinics: boolean })
             </li>
           ))}
         </ul>
-        {more ? <p className="muted small">There are more. Choose {severalClinics ? 'each clinic and ' : ''}“Waiting for confirmation” under Status, with all your locations and no To date.</p> : null}
+        {rows.length === 0 ? (
+          <div className="stack">
+            <p>There are more. Refresh to see them.</p>
+            <div><Button variant="secondary" pending={refreshing} onClick={() => { pressed.current = true; refresh(); }}>Refresh</Button></div>
+          </div>
+        ) : more ? <p className="muted small">There are more. Choose {severalClinics ? 'each clinic and ' : ''}“Waiting for confirmation” under Status, with all your locations and no To date.</p> : null}
       </Card>
     </>
   );
