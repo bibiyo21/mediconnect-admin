@@ -738,3 +738,53 @@ test('a refused example says why and leaves the settings usable', async ({ page 
   await expect(page.getByRole('button', { name: 'Edit settings for Makati branch' })).toBeEnabled();
   await scan(page);
 });
+
+test('a refused example marks the field the server names, and says nothing about its internal names', async ({ page }) => {
+  await setup(page);
+  let errors: Record<string, string[]> = { 'settings.reservation_fee_amount': ['The settings.reservation fee amount field must not be greater than 100000000.'] };
+  await page.route(EXAMPLE, (r) => r.fulfill(refuse(422, 'VALIDATION_FAILED', 'Validation failed', errors)));
+  await open(page);
+  await edit(page);
+  await openExample(page);
+  await form(page).getByLabel('Reservation fee').selectOption('FIXED');
+  const amount = form(page).getByLabel('Fee amount (PHP)');
+  const sample = sampleForm(page).getByLabel('Sample consultation fee (PHP)');
+  await amount.fill('200');
+  await sample.fill('650');
+  await show(page);
+  await expect(amount).toHaveAttribute('aria-invalid', 'true');
+  await expect(amount).toBeFocused();
+  await expect(sampleForm(page).getByText('Fix the marked settings above')).toBeVisible();
+  await expect(page.getByText('settings.reservation')).toHaveCount(0);
+  await scan(page);
+
+  errors = { consultation_fee: ['The consultation fee field must not be greater than 100000000.'] };
+  await show(page);
+  await expect(sample).toHaveAttribute('aria-invalid', 'true');
+  await expect(sample).toBeFocused();
+  await expect(amount).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(sampleForm(page).getByText('MediConnect did not accept this fee.')).toBeVisible();
+  await scan(page);
+
+  errors = { 'settings.free_cancellation_hours': ['This setting is not supported.'] };
+  await sample.fill('651');
+  await show(page);
+  await expect(sampleForm(page).getByRole('alert')).toHaveText('MediConnect did not accept these settings.');
+});
+
+test('a wrong sample fee takes the keyboard to it, and the amounts of a good one are announced', async ({ page }) => {
+  await setup(page);
+  await page.route(EXAMPLE, (r) => r.fulfill(answer(example())));
+  await open(page);
+  await openExample(page);
+  const sample = sampleForm(page).getByLabel('Sample consultation fee (PHP)');
+  await sample.fill('50,00');
+  await sampleForm(page).getByRole('button', { name: 'Show example' }).press('Enter');
+  await expect(sample).toBeFocused();
+  // A live region that is there before the answer, so the amounts are read out when they arrive.
+  const live = sampleForm(page).locator('[role="status"][data-testid="example-result"]');
+  await expect(live).toHaveCount(1);
+  await sample.fill('650');
+  await show(page);
+  await expect(live).toContainText('Total the patient pays');
+});

@@ -26,6 +26,30 @@ export function exampleRequest(scope: Scope, fee: string, followUp: boolean, dra
   return { body: { ...body, settings } };
 }
 
+/** The API's setting names and the form's fields. */
+const FIELDS: Record<string, keyof Draft> = {
+  approval_mode: 'approval', pay_at_clinic: 'payAtClinic', desk_methods: 'desk', cancellation_rule: 'cancel',
+  reservation_fee_type: 'feeType', reservation_fee_amount: 'feeAmount', reservation_fee_basis_points: 'feePercent',
+  followup_rule: 'followRule', followup_basis_points: 'followPercent', followup_applies_to: 'followApplies', followup_scope: 'followScope', followup_window_days: 'followDays',
+};
+
+/**
+ * Where the server's refusal of an example (422) belongs: at the form's fields, at the sample fee, or at neither (`other`). Its messages
+ * name internal fields and count in centavos, so they are not shown.
+ */
+export function exampleRefusal(errors: Record<string, string[]>, editing: boolean): { form: DraftErrors; fee?: string; other: boolean } {
+  const form: DraftErrors = {};
+  let fee: string | undefined;
+  let other = Object.keys(errors).length === 0;
+  for (const key of Object.keys(errors)) {
+    const field = editing && key.startsWith('settings.') ? FIELDS[key.split('.')[1]] : undefined;
+    if (key === 'consultation_fee') fee = 'MediConnect did not accept this fee. Check the amount.';
+    else if (field) form[field] = 'MediConnect did not accept this value.';
+    else other = true;
+  }
+  return { form, fee, other };
+}
+
 const CHOICES: Record<Example['payment_options'][number]['choice'], string> = {
   CLINIC: 'Pay everything at the clinic (not available to patients yet)',
   RESERVATION_FEE: 'Pay the reservation fee online and the rest at the clinic (not available to patients yet)',

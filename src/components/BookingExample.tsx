@@ -2,8 +2,8 @@
 
 import { useState, type FormEvent } from 'react';
 import { Button, Notice, TextField } from '@/components/ui';
-import { api, prepareWrites, unwrap, userMessage } from '@/lib/api';
-import { choiceLabel, exampleRequest, type Example } from '@/lib/booking-example';
+import { api, ApiError, prepareWrites, unwrap, userMessage } from '@/lib/api';
+import { choiceLabel, exampleRefusal, exampleRequest, type Example } from '@/lib/booking-example';
 import type { Draft, DraftErrors, Scope } from '@/lib/booking-settings';
 import { formatMoney } from '@/lib/refunds';
 
@@ -27,7 +27,7 @@ export function BookingExample({ clinicId, scope, name, draft, stamp, extraCharg
   const [feeError, setFeeError] = useState<string>();
   const [formWrong, setFormWrong] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [answer, setAnswer] = useState<{ asked: string; data?: Example; error?: unknown } | null>(null);
+  const [answer, setAnswer] = useState<{ asked: string; data?: Example; error?: unknown; refused?: ReturnType<typeof exampleRefusal> } | null>(null);
 
   const request = exampleRequest(scope, fee, followUp, draft);
   // What an answer is for: it is shown only while this is still what the page holds.
@@ -37,6 +37,8 @@ export function BookingExample({ clinicId, scope, name, draft, stamp, extraCharg
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    const sample = event.currentTarget.querySelector<HTMLInputElement>('input[inputmode="decimal"]');
+    if (request.feeError) sample?.focus();
     setFeeError(request.feeError);
     setFormWrong(Boolean(request.errors));
     // Marks the fields the example cannot be asked with, and unmarks them once they are put right.
@@ -49,7 +51,16 @@ export function BookingExample({ clinicId, scope, name, draft, stamp, extraCharg
       const data = unwrap(await api.POST('/clinics/{clinicId}/booking-policies/example', { params: { path: { clinicId } }, body: request.body }));
       setAnswer({ asked, data: data as unknown as Example });
     } catch (error) {
-      setAnswer({ asked, error });
+      const refused = error instanceof ApiError && error.status === 422 ? exampleRefusal(error.errors, Boolean(draft)) : undefined;
+      if (refused?.fee) {
+        setFeeError(refused.fee);
+        sample?.focus();
+      }
+      if (refused && Object.keys(refused.form).length) {
+        setFormWrong(true);
+        onFormErrors(refused.form);
+      }
+      setAnswer({ asked, error, refused });
     } finally {
       setBusy(false);
     }
@@ -67,10 +78,12 @@ export function BookingExample({ clinicId, scope, name, draft, stamp, extraCharg
           A returning patient who qualifies for the follow-up rule
         </label>
         <div className="row-actions"><Button type="submit" variant="secondary" loading={busy}>Show example</Button></div>
-        {formWrong && request.errors ? <Notice tone="error">Fix the marked settings above to see an example.</Notice> : null}
-        {shown?.error ? <Notice tone="error">{userMessage(shown.error)}</Notice> : null}
+        {formWrong && (request.errors || Object.keys(shown?.refused?.form ?? {}).length) ? <Notice tone="error">Fix the marked settings above to see an example.</Notice> : null}
+        {shown?.error && !shown.refused ? <Notice tone="error">{userMessage(shown.error)}</Notice> : null}
+        {shown?.refused?.other ? <Notice tone="error">MediConnect did not accept these settings.</Notice> : null}
         {answer && !shown && !busy ? <p className="muted small" role="status">Something changed since the last example. Show it again.</p> : null}
-        {shown?.data ? <Amounts example={shown.data} extraCharge={extraCharge && !draft} /> : null}
+        {/* There before the answer, so a screen reader reads the amounts when they arrive. */}
+        <div role="status" data-testid="example-result">{shown?.data ? <Amounts example={shown.data} extraCharge={extraCharge && !draft} /> : null}</div>
       </form> : null}
     </details>
   );
