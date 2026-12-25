@@ -94,9 +94,9 @@ export default function BookingSettingsPage() {
     <>
       {back}
       <PageHeader title="Booking settings" description={clinic.name} />
-      <Notice>Saved settings take effect when online booking terms are switched on.</Notice>
+      <Notice>These settings are not used yet. You can prepare them now; bookings and payments stay as they are until MediConnect switches this on.</Notice>
       <p className="muted">
-        Where nothing is set, the standard applies: no reservation fee, bookings confirmed automatically, and patients can pay at the clinic or online.
+        After that, where nothing is set: no reservation fee, bookings are confirmed automatically, and patients can pay at the clinic or online.
         A clinic cannot change what a patient gets back when the clinic or the doctor cancels.
       </p>
       {locations.map((l) => (
@@ -355,6 +355,9 @@ function Fields({ draft, set, isMode, saved, error }: {
         <option value="NON_REFUNDABLE">The reservation fee is not returned</option>
         {saved.cancellation_rule === 'DEADLINE' ? <option value="DEADLINE">{describeSetting('cancellation', saved, isMode)}</option> : null}
       </SelectField>
+      {draft.cancel === 'NON_REFUNDABLE' || draft.cancel === 'DEADLINE' ? (
+        <p className="muted small">Only the reservation fee can be kept. A patient gets everything back if they cancel before the clinic has approved the booking, or while it needs a new time because the clinic or doctor changed their schedule.</p>
+      ) : null}
       {saved.cancellation_rule === 'DEADLINE' ? <p className="muted small">The number of hours cannot be changed here. If you save another rule, you cannot choose the deadline again here.</p> : null}
       <div className="grid-2">
         <SelectField label="Reservation fee" value={draft.feeType} onChange={(e) => set({ feeType: e.target.value })} error={error('feeType', 'reservation_fee_type')}>
@@ -370,7 +373,12 @@ function Fields({ draft, set, isMode, saved, error }: {
           <TextField label="Fee (% of the consultation fee)" inputMode="decimal" value={draft.feePercent} onChange={(e) => set({ feePercent: e.target.value })} error={error('feePercent', 'reservation_fee_basis_points')} />
         ) : null}
       </div>
-      {hasFee ? <p className="muted small">The fee is part of the consultation fee, never an extra charge.</p> : null}
+      {hasFee ? (
+        <p className="muted small">
+          The fee is part of the consultation fee, never an extra charge. <span>HMO visits have no reservation fee.</span>
+          {draft.payAtClinic === 'true' ? <> <span>The reservation fee is always paid online. Only the rest can be paid at the clinic.</span></> : null}
+        </p>
+      ) : null}
       <SelectField label="Follow-up visits" value={draft.followRule} onChange={(e) => set({ followRule: e.target.value })} error={error('followRule', 'followup_rule')}>
         {unset}
         <option value="STANDARD">Same reservation fee as any visit</option>
@@ -392,7 +400,7 @@ function Fields({ draft, set, isMode, saved, error }: {
             <option value="DOCTOR">The same doctor</option>
             <option value="CLINIC">Any doctor at this clinic</option>
           </SelectField>
-          <TextField label="Within how many days (optional)" inputMode="numeric" hint="Leave empty to count any earlier visit." value={draft.followDays} onChange={(e) => set({ followDays: e.target.value })} error={error('followDays', 'followup_window_days')} />
+          <TextField label="Within how many days (optional)" inputMode="numeric" hint="Counts completed appointments only, not walk-ins. Leave empty for no time limit." value={draft.followDays} onChange={(e) => set({ followDays: e.target.value })} error={error('followDays', 'followup_window_days')} />
         </div>
       ) : null}
     </>

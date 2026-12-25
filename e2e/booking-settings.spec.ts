@@ -7,7 +7,7 @@ const LOCATION = '01a1ec01-0000-7000-8000-00000000l001';
 const PAGE = `/clinics/${CLINIC_ID}/booking-settings`;
 const LIST = /\/api\/v1\/clinics\/[^/]+\/booking-policies$/;
 const HISTORY = /\/api\/v1\/clinics\/[^/]+\/booking-policies\/history(\?.*)?$/;
-const EFFECT = 'Saved settings take effect when online booking terms are switched on.';
+const EFFECT = 'These settings are not used yet. You can prepare them now; bookings and payments stay as they are until MediConnect switches this on.';
 
 const body = (status: number, data: object) => ({ status, contentType: 'application/json', body: JSON.stringify(data) });
 const answer = (data: unknown, meta: object = {}) => body(200, { success: true, data, meta, message: null });
@@ -69,6 +69,8 @@ test('the manager reaches it from the clinic, sees loading, then every location 
   await scan(page);
   release();
   await expect(page.getByText(EFFECT)).toBeVisible();
+  await expect(page.getByText('not used yet')).toBeVisible();
+  await expect(page.getByText('After that, where nothing is set: no reservation fee, bookings are confirmed automatically, and patients can pay at the clinic or online.')).toBeVisible();
   await expect(scope(page)).toContainText('Never saved');
   await expect(scope(page)).toContainText('Not set');
   await expect(scope(page, 'Dr. Ana Reyes · Consultation')).toContainText('Same as the location');
@@ -327,6 +329,37 @@ test('closing after no answer reads what is saved', async ({ page }) => {
   await scan(page);
 });
 
+test('each rule says what a manager would otherwise get wrong, only when it applies', async ({ page }) => {
+  await setup(page);
+  await open(page);
+  await edit(page);
+  const kept = form(page).getByText('Only the reservation fee can be kept. A patient gets everything back if they cancel before the clinic has approved the booking, or while it needs a new time because the clinic or doctor changed their schedule.');
+  const online = form(page).getByText('The reservation fee is always paid online. Only the rest can be paid at the clinic.');
+  const hmo = form(page).getByText('HMO visits have no reservation fee.');
+
+  await expect(kept).toHaveCount(0);
+  await form(page).getByLabel('When the patient cancels').selectOption('FREE');
+  await expect(kept).toHaveCount(0);
+  await form(page).getByLabel('When the patient cancels').selectOption('NON_REFUNDABLE');
+  await expect(kept).toBeVisible();
+
+  await form(page).getByLabel('Pay at the clinic').selectOption('true');
+  await expect(online).toHaveCount(0);
+  await expect(hmo).toHaveCount(0);
+  await form(page).getByLabel('Reservation fee').selectOption('PERCENT');
+  await expect(online).toBeVisible();
+  await expect(hmo).toBeVisible();
+  await form(page).getByLabel('Pay at the clinic').selectOption('false');
+  await expect(online).toHaveCount(0);
+  await expect(hmo).toBeVisible();
+  await form(page).getByLabel('Reservation fee').selectOption('NONE');
+  await expect(hmo).toHaveCount(0);
+
+  await form(page).getByLabel('Follow-up visits').selectOption('WAIVED');
+  await expect(form(page).getByLabel('Within how many days (optional)')).toHaveAccessibleDescription('Counts completed appointments only, not walk-ins. Leave empty for no time limit.');
+  await scan(page);
+});
+
 test('a deadline that was already set is shown and can be kept, not made', async ({ page }) => {
   const server = await setup(page, [saved({ cancellation_rule: 'DEADLINE', free_cancellation_hours: 24 }, 1)]);
   await open(page);
@@ -334,6 +367,7 @@ test('a deadline that was already set is shown and can be kept, not made', async
   await edit(page);
   await expect(form(page).getByLabel('When the patient cancels')).toHaveValue('DEADLINE');
   await expect(form(page).getByText('The number of hours cannot be changed here.', { exact: false })).toBeVisible();
+  await expect(form(page).getByText('Only the reservation fee can be kept.', { exact: false })).toBeVisible();
   await form(page).getByLabel('Booking confirmation').selectOption('AUTO');
   await save(page);
   await expect(scope(page).getByText('Settings saved.')).toBeVisible();
