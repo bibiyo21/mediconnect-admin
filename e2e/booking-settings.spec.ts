@@ -690,7 +690,7 @@ test('example amounts for unsaved changes send the form, save nothing and go out
   const asked: unknown[] = [];
   await page.route(EXAMPLE, (r) => {
     asked.push(r.request().postDataJSON());
-    return r.fulfill(answer(example({ source: 'PROPOSED', settings_enabled: true, reservation_fee_reduction: php(77), payment_options: [] })));
+    return r.fulfill(answer(example({ source: 'PROPOSED', settings_enabled: true, reservation_fee: php(0), reservation_fee_reduction: php(77), total_due: php(0), payment_options: [] })));
   });
   await open(page);
   await edit(page);
@@ -707,6 +707,8 @@ test('example amounts for unsaved changes send the form, save nothing and go out
   await form(page).getByLabel('Fee amount (PHP)').fill('200');
   await show(page);
   const result = sampleForm(page).getByRole('region', { name: 'Example' });
+  // Put right: the field no longer says it is wrong.
+  await expect(form(page).getByLabel('Fee amount (PHP)')).not.toHaveAttribute('aria-invalid', 'true');
   await expect(result).toContainText('With your unsaved changes. MediConnect has switched clinic settings on for bookings.');
   await expect(result).toContainText('Taken off for a follow-up');
   await expect(result).toContainText('Nothing to pay.');

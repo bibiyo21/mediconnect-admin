@@ -39,7 +39,8 @@ export function BookingExample({ clinicId, scope, name, draft, stamp, extraCharg
     if (busy) return;
     setFeeError(request.feeError);
     setFormWrong(Boolean(request.errors));
-    if (request.errors) onFormErrors(request.errors);
+    // Marks the fields the example cannot be asked with, and unmarks them once they are put right.
+    if (request.errors || formWrong) onFormErrors(request.errors ?? {});
     if (!request.body) return;
     setBusy(true);
     setAnswer(null);
