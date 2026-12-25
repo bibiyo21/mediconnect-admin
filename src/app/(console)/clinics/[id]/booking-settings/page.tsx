@@ -2,14 +2,14 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BookingExample } from '@/components/BookingExample';
 import { WriteForm, useHmoWrite } from '@/components/hmo';
 import { Badge, Button, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
-import { api, ApiError, formatDateTime, unwrap, userMessage } from '@/lib/api';
+import { api, ApiError, formatDateTime, serverNow, unwrap, userMessage } from '@/lib/api';
 import {
-  changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, NO_SETTINGS, NO_SHOW, rebaseDraft, STANDARD_DEADLINE, toRequest,
-  type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings,
+  changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, NO_SETTINGS, NO_SHOW, rebaseDraft, rowInForce, shownPolicy, STANDARD_DEADLINE,
+  startsLater, toRequest, type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings, type ShownPolicy,
 } from '@/lib/booking-settings';
 import { saveRefusal } from '@/lib/booking-example';
 import type { ClinicDetail } from '@/lib/clinics';
@@ -26,8 +26,24 @@ interface Named {
 
 const scopeKey = (type: string, id: string) => `${type}:${id}`;
 
-const readPolicies = async (clinicId: string) =>
-  unwrap(await api.GET('/clinics/{clinicId}/booking-policies', { params: { path: { clinicId } } })) as unknown as Policy[];
+const readHistory = async (clinicId: string, page: number, perPage?: number) => {
+  const result = await api.GET('/clinics/{clinicId}/booking-policies/history', { params: { path: { clinicId }, query: { page, per_page: perPage } } });
+  return { rows: unwrap(result) as unknown as PolicyVersion[], meta: (result.data as unknown as { meta: { page: number; last_page: number; total: number } }).meta };
+};
+
+/** The settings in force. The history is read, page by page, only while a scope with a later start has not shown its row in force. */
+async function readPolicies(clinicId: string): Promise<ShownPolicy[]> {
+  const policies = unwrap(await api.GET('/clinics/{clinicId}/booking-policies', { params: { path: { clinicId } } })) as unknown as Policy[];
+  const now = serverNow();
+  let waiting = policies.filter((p) => startsLater(p.effective_from, now));
+  const history: PolicyVersion[] = [];
+  for (let page = 1; waiting.length; page += 1) {
+    const { rows, meta } = await readHistory(clinicId, page, 100);
+    history.push(...rows);
+    waiting = page < meta.last_page ? waiting.filter((p) => !rowInForce(history, p.scope_type, p.scope_id, now)) : [];
+  }
+  return policies.map((p) => shownPolicy(p, history, now));
+}
 
 export default function BookingSettingsPage() {
   const { id } = useParams<{ id: string }>();
@@ -43,6 +59,9 @@ export default function BookingSettingsPage() {
     return { policies, clinic, modes, assignments };
   }, [id]);
   const [saves, setSaves] = useState(0);
+  /** When the row each scope shows as in force started, for the history. */
+  const [inForce, setInForce] = useState<Record<string, string | null>>({});
+  const shown = useCallback((key: string, from: string | null) => setInForce((all) => (all[key] === from ? all : { ...all, [key]: from })), []);
 
   const back = <p><Link href={`/clinics/${id}`}>← Back to the clinic</Link></p>;
 
@@ -89,7 +108,7 @@ export default function BookingSettingsPage() {
     const location = locations.find((l) => l.policy.scope_id === v.clinic_location_id);
     return { scope: { type: 'SERVICE_MODE', id: v.scope_id }, name: `A service that is no longer offered (${location?.name ?? 'Location'})`, timezone: location?.timezone ?? 'Asia/Manila' };
   };
-  const policyOf = (scope: Scope, locationId: string): Policy =>
+  const policyOf = (scope: Scope, locationId: string): ShownPolicy =>
     policies.find((p) => p.scope_type === scope.type && p.scope_id === scope.id)
     ?? { scope_type: scope.type, scope_id: scope.id, clinic_location_id: locationId, version: 0, effective_from: null, settings: NO_SETTINGS };
   const saved = () => setSaves((n) => n + 1);
@@ -109,15 +128,32 @@ export default function BookingSettingsPage() {
             <h2 id={`loc-${l.policy.scope_id}`} className="card__title">{l.name}</h2>
             {l.active ? null : <Badge>Inactive</Badge>}
           </div>
-          <ScopeSettings clinicId={id} scope={{ type: 'CLINIC_LOCATION', id: l.policy.scope_id }} title="Whole location" name={l.name} timezone={l.timezone} policy={l.policy} saves={saves} onSaved={saved} />
+          <ScopeSettings clinicId={id} scope={{ type: 'CLINIC_LOCATION', id: l.policy.scope_id }} title="Whole location" name={l.name} timezone={l.timezone} policy={l.policy} saves={saves} onSaved={saved} onShown={shown} />
           {l.services.length === 0 ? <p className="muted">No doctor’s service here is set up for booking yet, so there is nothing to set per service.</p> : null}
           {l.services.map((s) => (
-            <ScopeSettings key={s.scope.id} clinicId={id} scope={s.scope} title={s.name} name={`${s.name} at ${l.name}`} timezone={s.timezone} policy={policyOf(s.scope, l.policy.scope_id)} saves={saves} onSaved={saved} />
+            <ScopeSettings key={s.scope.id} clinicId={id} scope={s.scope} title={s.name} name={`${s.name} at ${l.name}`} timezone={s.timezone} policy={policyOf(s.scope, l.policy.scope_id)} saves={saves} onSaved={saved} onShown={shown} />
           ))}
           {l.services.length > 0 && l.notSetUp ? <p className="muted">Services that are not set up for booking yet are not listed.</p> : null}
         </section>
       ))}
-      <History clinicId={id} saves={saves} nameOf={nameOf} members={clinic.members} />
+      <History clinicId={id} saves={saves} nameOf={nameOf} members={clinic.members} inForce={inForce} />
+    </>
+  );
+}
+
+/** A change set up to start later, beside what bookings read until then. */
+function Planned({ id, from, now, later, isMode }: { id: string; from: string; now: Settings; later: Settings; isMode: boolean }) {
+  return (
+    <>
+      <Notice>A change is planned. Starts {from}.</Notice>
+      <div role="group" aria-labelledby={`now-${id}`}>
+        <h4 id={`now-${id}`}>In force now</h4>
+        <Summary settings={now} isMode={isMode} />
+      </div>
+      <div role="group" aria-labelledby={`later-${id}`}>
+        <h4 id={`later-${id}`}>Starts {from}</h4>
+        <Summary settings={later} isMode={isMode} />
+      </div>
     </>
   );
 }
@@ -156,20 +192,22 @@ interface Editing {
 /** Saved somewhere else first. `changes` is null until the newly saved settings have been read. */
 type Conflict = { changes: { group: Group; was: string; now: string; mine: boolean }[] | null; failed: boolean };
 
-function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, onSaved }: {
+function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, onSaved, onShown }: {
   clinicId: string;
   scope: Scope;
   title: string;
   name: string;
   timezone: string;
-  policy: Policy;
+  policy: ShownPolicy;
+  onShown: (key: string, from: string | null) => void;
   /** Goes up with every save on the page: a location's settings reach its services. */
   saves: number;
   onSaved: () => void;
 }) {
   const write = useHmoWrite();
   const isMode = scope.type === 'SERVICE_MODE';
-  const [current, setCurrent] = useState(policy);
+  const [current, setCurrent] = useState<ShownPolicy>(policy);
+  useEffect(() => onShown(scopeKey(scope.type, scope.id), current.effective_from), [onShown, scope.type, scope.id, current.effective_from]);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [errors, setErrors] = useState<DraftErrors>({});
   const [conflict, setConflict] = useState<Conflict | null>(null);
@@ -198,7 +236,7 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, 
     block.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [errors, write.error]);
 
-  const read = async (): Promise<Policy> =>
+  const read = async (): Promise<ShownPolicy> =>
     (await readPolicies(clinicId)).find((p) => p.scope_type === scope.type && p.scope_id === scope.id) ?? { ...policy, version: 0, effective_from: null, settings: NO_SETTINGS };
 
   const close = () => {
@@ -218,7 +256,7 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, 
       // The history then names who saved the other change.
       onSaved();
       if (turn !== closed.current) return setCurrent(latest);
-      if (isExtraCharge(latest.settings)) {
+      if (latest.planned || isExtraCharge(latest.settings)) {
         setCurrent(latest);
         close();
         return setNotice({ tone: 'warning', text: 'These settings were saved somewhere else while you were editing, so your changes were not saved.' });
@@ -293,7 +331,9 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, 
     <div className="doc" role="group" aria-labelledby={headingId} ref={block} tabIndex={-1}>
       <div className="doc__head">
         <h3 id={headingId} className="doc__title">{title}</h3>
-        <span className="muted small">{current.version === 0 ? 'Never saved' : current.effective_from ? `Last saved ${formatDateTime(current.effective_from, timezone)}` : ''}</span>
+        <span className="muted small">
+          {current.version === 0 ? 'Never saved' : current.effective_from ? `Last saved ${formatDateTime(current.effective_from, timezone)}` : current.planned ? 'Nothing saved is in force yet' : ''}
+        </span>
       </div>
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
       {editing ? (
@@ -312,8 +352,12 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, 
         </>
       ) : (
         <>
-          <Summary settings={current.settings} isMode={isMode} />
-          {isExtraCharge(current.settings) ? (
+          {current.planned ? (
+            <Planned id={scope.id} from={formatDateTime(current.planned.from, timezone)} now={current.settings} later={current.planned.settings} isMode={isMode} />
+          ) : <Summary settings={current.settings} isMode={isMode} />}
+          {current.planned ? (
+            <p className="muted small">These settings cannot be edited here while a change is planned: MediConnect set it up outside this screen. Ask MediConnect about it.</p>
+          ) : isExtraCharge(current.settings) ? (
             <p className="muted small">These settings cannot be edited here: MediConnect set up this reservation fee as an extra charge, and saving here would make it part of the consultation fee. Ask MediConnect to change them.</p>
           ) : (
             <div ref={editButton}>
@@ -460,13 +504,16 @@ function Fields({ draft, set, isMode, saved, error }: {
   );
 }
 
-function History({ clinicId, saves, nameOf, members }: { clinicId: string; saves: number; nameOf: (v: PolicyVersion) => Named; members: ClinicDetail['members'] }) {
+function History({ clinicId, saves, nameOf, members, inForce }: {
+  clinicId: string;
+  saves: number;
+  nameOf: (v: PolicyVersion) => Named;
+  members: ClinicDetail['members'];
+  inForce: Record<string, string | null>;
+}) {
   const { account } = useSession();
   const [page, setPage] = useState(1);
-  const { data, error, loading, stale, reload } = useLoad(async () => {
-    const result = await api.GET('/clinics/{clinicId}/booking-policies/history', { params: { path: { clinicId }, query: { page } } });
-    return { rows: unwrap(result) as unknown as PolicyVersion[], meta: (result.data as unknown as { meta: { page: number; last_page: number; total: number } }).meta };
-  }, [clinicId, page, saves]);
+  const { data, error, loading, stale, reload } = useLoad(() => readHistory(clinicId, page), [clinicId, page, saves]);
 
   const who = (userId: string | null) => {
     if (userId === null) return 'MediConnect';
@@ -488,10 +535,12 @@ function History({ clinicId, saves, nameOf, members }: { clinicId: string; saves
               {data.rows.map((v) => {
                 const scope = nameOf(v);
                 const isMode = v.scope_type === 'SERVICE_MODE';
+                const later = startsLater(v.effective_from, serverNow());
                 return (
                   <li key={`${v.scope_id}-${v.version}`} className="doc">
                     <p className="doc__title">{scope.name}</p>
-                    <p className="muted small">{formatDateTime(v.effective_from, scope.timezone)} · {who(v.changed_by)}</p>
+                    <p className="muted small">{later ? 'Starts ' : ''}{formatDateTime(v.effective_from, scope.timezone)} · {who(v.changed_by)}</p>
+                    {inForce[scopeKey(v.scope_type, v.scope_id)] === v.effective_from ? <p><Badge tone="success">In force now</Badge></p> : null}
                     {groupsOf(v.changed).length === 0 ? <p>Other settings changed</p> : (
                       <dl className="details">
                         {groupsOf(v.changed).map((g) => <Row key={g} group={g} value={describeSetting(g, v.settings, isMode)} />)}

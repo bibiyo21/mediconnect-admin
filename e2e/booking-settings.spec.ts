@@ -46,7 +46,7 @@ async function setup(page: Page, start = [policy()]) {
     const { scope_type, scope_id, expected_version, ...settings } = put.body;
     const next = policy({ scope_type, scope_id, version: Number(expected_version) + 1, effective_from: '2026-12-21T02:00:00+00:00' }, settings);
     server.current = [...server.current.filter((p) => p.scope_id !== scope_id), next];
-    server.history = [version({ scope_type, scope_id, version: next.version, changed: Object.keys(settings) as Version['changed'], settings: next.settings, changed_by: '01a1ec01-0000-7000-8000-00000000a001' }), ...server.history];
+    server.history = [version({ scope_type, scope_id, version: next.version, effective_from: next.effective_from!, changed: Object.keys(settings) as Version['changed'], settings: next.settings, changed_by: '01a1ec01-0000-7000-8000-00000000a001' }), ...server.history];
     return r.fulfill(answer<Data<'/clinics/{clinicId}/booking-policies', 'put'>>(next));
   });
   await page.route(HISTORY, (r) => r.fulfill(paged(server.history)));
@@ -833,4 +833,88 @@ test('a wrong sample fee takes the keyboard to it, and the amounts of a good one
   await sample.fill('650');
   await show(page);
   await expect(live).toContainText('Total the patient pays');
+});
+
+/** A hand-made change that starts in 2027, on top of the list: the server lists it as the newest row. */
+async function planned(page: Page) {
+  const inForce = version({ version: 2, effective_from: '2026-12-20T02:00:00+00:00', changed: ['approval_mode'], settings: { ...none, approval_mode: 'MANUAL' } });
+  const next = version({ version: 3, effective_from: '2027-01-05T00:00:00+00:00', changed_by: null, changed: ['approval_mode'], settings: { ...none, approval_mode: 'AUTO' } });
+  const older = version({ version: 1, effective_from: '2026-12-01T02:00:00+00:00', changed: ['pay_at_clinic'] });
+  const server = await setup(page, [policy({ version: 3, effective_from: next.effective_from }, next.settings)]);
+  server.history = [next, inForce, older];
+  return server;
+}
+
+/** The server says what time it is: before the planned start, whatever this computer's clock says. */
+const at = (page: Page, date: string) => page.route(LIST, async (r) => r.fulfill({ ...answer<Data<'/clinics/{clinicId}/booking-policies'>>([policy({ version: 3, effective_from: '2027-01-05T00:00:00+00:00' }, { approval_mode: 'AUTO' })]), headers: { date: new Date(date).toUTCString(), 'access-control-expose-headers': 'Date' } }));
+
+test('a planned change is said to start later; what is in force now is shown, and it cannot be edited here', async ({ page }) => {
+  await planned(page);
+  await open(page);
+  const block = scope(page);
+  await expect(block.getByText('A change is planned. Starts Jan 5, 2027, 8:00 AM.')).toBeVisible();
+  const now = block.getByRole('group', { name: 'In force now' });
+  await expect(now).toContainText('The clinic approves each booking');
+  await expect(now).not.toContainText('Confirmed automatically');
+  await expect(block.getByRole('group', { name: 'Starts Jan 5, 2027, 8:00 AM' })).toContainText('Confirmed automatically');
+  await expect(block).toContainText('Last saved Dec 20, 2026');
+  await expect(block).not.toContainText('Last saved Jan 5, 2027');
+  await expect(block).toContainText('These settings cannot be edited here while a change is planned: MediConnect set it up outside this screen. Ask MediConnect about it.');
+  await expect(block.getByRole('button', { name: /^Edit settings/ })).toHaveCount(0);
+
+  const rows = page.getByRole('list', { name: 'Changes' }).getByRole('listitem');
+  await expect(rows.nth(0)).toContainText('Starts Jan 5, 2027, 8:00 AM');
+  await expect(rows.nth(0)).not.toContainText('In force now');
+  await expect(rows.nth(1)).toContainText('In force now');
+  await expect(rows.nth(2)).not.toContainText('In force now');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await scan(page);
+});
+
+test('the server’s clock, not this computer’s, says whether a change has started', async ({ page }) => {
+  await planned(page);
+  await at(page, '2027-01-06T00:00:00Z');
+  await open(page);
+  await expect(scope(page)).toContainText('Confirmed automatically');
+  await expect(scope(page).getByText('A change is planned.', { exact: false })).toHaveCount(0);
+  await expect(scope(page).getByRole('button', { name: /^Edit settings/ })).toBeVisible();
+});
+
+test('a planned change with nothing before it shows nothing as in force', async ({ page }) => {
+  const server = await planned(page);
+  server.history = server.history.slice(0, 1);
+  await open(page);
+  await expect(scope(page).getByRole('group', { name: 'In force now' })).toContainText('Not set (standard)');
+  await expect(scope(page).getByRole('group', { name: 'In force now' })).not.toContainText('Confirmed automatically');
+  await expect(scope(page)).toContainText('Nothing saved is in force yet');
+});
+
+test('the row in force is found on a later page of the history', async ({ page }) => {
+  const server = await planned(page);
+  const [next, inForce] = server.history;
+  const asked: (string | null)[] = [];
+  await page.route(HISTORY, (r) => {
+    const query = new URL(r.request().url()).searchParams;
+    if (query.get('per_page') !== '100') return r.fallback();
+    asked.push(query.get('page'));
+    return r.fulfill(paged(query.get('page') === '2' ? [inForce] : [next], Number(query.get('page')), 2));
+  });
+  await open(page);
+  await expect(scope(page).getByRole('group', { name: 'In force now' })).toContainText('The clinic approves each booking');
+  expect(asked).toContain('2');
+});
+
+test('after a save the history marks the new row as the one in force', async ({ page }) => {
+  const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  server.history = [version({ version: 1, settings: { ...none, approval_mode: 'AUTO' }, changed: ['approval_mode'] })];
+  await open(page);
+  const rows = page.getByRole('list', { name: 'Changes' }).getByRole('listitem');
+  await expect(rows.first()).toContainText('In force now');
+  server.history = [{ ...server.history[0], effective_until: '2026-12-21T02:00:00+00:00' }];
+  await edit(page);
+  await form(page).getByLabel('Booking confirmation').selectOption('MANUAL');
+  await save(page);
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText('In force now');
+  await expect(rows.nth(1)).not.toContainText('In force now');
 });
