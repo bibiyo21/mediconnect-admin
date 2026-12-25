@@ -182,8 +182,61 @@ test('removing a member says that older invitations to them stop working', async
   await staff.getByRole('button', { name: 'Remove Cora Reyes' }).click();
   await expect(page.getByText('Removed Cora Reyes. Older invitations to this person stop working. To invite them again, withdraw those and send a new one.', { exact: true })).toBeVisible();
   await expect(staff.getByText('No staff yet.')).toBeVisible();
+  await expect(staff.getByText('No staff yet.').locator('..')).toBeFocused();
   await expectNoHorizontalScroll(page);
   expect(await axeViolations(page)).toEqual([]);
+});
+
+test('a manager of one location can remove that location’s staff only, never themselves', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  const read = page.waitForResponse((r) => r.url().endsWith('/management'));
+  await page.goto(CLINIC);
+  const { data } = (await (await read).json()) as { data: Data<'/clinics/{clinicId}/management'> };
+  const location = data.locations[0];
+  const member = (id: string, name: string, role: string, at: string | null, userId = `user-${id}`) =>
+    ({ ...data.members[0], id, user_id: userId, name, member_role: role, clinic_location_id: at });
+  const limited: Data<'/clinics/{clinicId}/management'> = {
+    ...data,
+    abilities: { update: false, manage_hours: false, manage_staff: false, manage_doctors: false },
+    members: [
+      member('me', 'Ada Admin', 'CLINIC_MANAGER', location.id, admin.id),
+      member('here', 'Cora Reyes', 'CLINIC_STAFF', location.id),
+      member('wide', 'Dan Lim', 'CLINIC_STAFF', null),
+    ],
+  };
+  let removed = false;
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/management$/, (r) => r.fulfill(body(200, { success: true, data: removed ? { ...limited, members: [limited.members[0], limited.members[2]] } : limited, meta: {}, message: null })));
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/members\/[^/?]+$/, (r) => {
+    expect(r.request().url().endsWith('/members/here')).toBe(true);
+    removed = true;
+    return r.fulfill(body(200, { success: true, data: { ...limited, members: [limited.members[0], limited.members[2]] } satisfies Data<'/clinics/{clinicId}/members/{memberId}', 'delete'>, meta: {}, message: null }));
+  });
+  await page.reload();
+  const staff = page.getByRole('region', { name: 'Staff', exact: true });
+  const list = staff.getByRole('list', { name: 'Staff members' });
+  await expect(list).toContainText('Cora Reyes', { timeout: 60_000 });
+  await expect(list.getByRole('listitem').nth(1)).toContainText(location.name);
+  await expect(list.getByRole('listitem').nth(2)).toContainText('Every location');
+  await expect(list.getByRole('button')).toHaveCount(1);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+  await list.getByRole('button', { name: `Remove Cora Reyes at ${location.name}` }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Removed Cora Reyes.', { exact: false })).toBeVisible();
+  await expect(list).not.toContainText('Cora Reyes');
+  // The keyboard stays with the list, not at the top of the page.
+  await expect(list.locator('..')).toBeFocused();
+});
+
+test('a member who was already removed is said, and the list is read again', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  const staff = await open(page);
+  await page.route(/\/api\/v1\/clinics\/[^/]+\/members\/[^/?]+$/, (r) => r.fulfill(refuse(404, 'NOT_FOUND', 'x')));
+  const again = page.waitForRequest((r) => r.url().endsWith('/management'));
+  await staff.getByRole('button', { name: 'Remove Cora Reyes' }).click();
+  await again;
+  await expect(staff.getByRole('alert')).toBeVisible();
 });
 
 const MEMBERS = /\/api\/v1\/clinics\/[^/]+\/members$/;

@@ -319,6 +319,12 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
   useEffect(() => {
     if (error) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [error]);
+  // The pressed Remove goes away with its row: the keyboard stays with the list.
+  const list = useRef<HTMLDivElement>(null);
+  const [removed, setRemoved] = useState(0);
+  useEffect(() => {
+    if (removed) list.current?.focus();
+  }, [removed]);
 
   const [sent, setSent] = useState(0);
   const [outcome, setOutcome] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
@@ -350,28 +356,43 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
     });
   };
   const remove = (memberId: string, label: string) => void run(memberId, async () => {
-    onDone(unwrap(await api.DELETE('/clinics/{clinicId}/members/{memberId}', { params: { path: { clinicId: clinic.id, memberId } } })) as ClinicDetail, `Removed ${label}. Older invitations to this person stop working. To invite them again, withdraw those and send a new one.`);
+    try {
+      onDone(unwrap(await api.DELETE('/clinics/{clinicId}/members/{memberId}', { params: { path: { clinicId: clinic.id, memberId } } })) as ClinicDetail, `Removed ${label}. Older invitations to this person stop working. To invite them again, withdraw those and send a new one.`);
+      setRemoved((n) => n + 1);
+    } catch (e) {
+      // Somebody else was quicker, or access changed: show what the server has now.
+      onReread();
+      throw e;
+    }
   });
+  // As the server judges a removal: whole-clinic access for a whole-clinic row, that location for a location's row, never one's own.
+  const mayRemove = (m: ClinicDetail['members'][number]) => m.user_id !== account?.id && (wide || places.some((l) => l.id === m.clinic_location_id));
 
   return (
     <Card title="Staff">
       {error && !fields.some((f) => fieldError(error, f)) ? <Notice tone="error">{userMessage(error)}</Notice> : null}
-      {clinic.members.length === 0 ? (
-        // The server sends an empty list to those who may not see it.
-        <p className="muted">{clinic.abilities.manage_staff ? 'No staff yet.' : 'No staff to show.'}</p>
-      ) : (
-        <ul className="settings-list" aria-label="Staff members">
-          {clinic.members.map((m) => (
-            <li key={m.id}>
-              <span>
-                {m.name ?? m.email ?? m.mobile_masked} <Badge tone="info">{m.member_role === 'CLINIC_MANAGER' ? 'Manager' : 'Staff'}</Badge>
-                <span className="muted small"> · since {formatDateTime(m.joined_at)}</span>
-              </span>
-              {clinic.abilities.manage_staff ? <Button variant="ghost" loading={busy === m.id} onClick={() => remove(m.id, m.name ?? 'member')} aria-label={`Remove ${m.name ?? m.email ?? 'member'}`}>Remove</Button> : null}
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* Stays when the last row goes, so the keyboard has somewhere to be. */}
+      <div ref={list} tabIndex={-1}>
+        {clinic.members.length === 0 ? (
+          // The server sends an empty list to those who may not see it.
+          <p className="muted">{clinic.abilities.manage_staff ? 'No staff yet.' : 'No staff to show.'}</p>
+        ) : (
+          <ul className="settings-list" aria-label="Staff members">
+            {clinic.members.map((m) => {
+              const at = clinic.locations.find((l) => l.id === m.clinic_location_id)?.name;
+              return (
+                <li key={m.id}>
+                  <span>
+                    {m.name ?? m.email ?? m.mobile_masked} <Badge tone="info">{m.member_role === 'CLINIC_MANAGER' ? 'Manager' : 'Staff'}</Badge>
+                    <span className="muted small"> · {m.clinic_location_id === null ? 'Every location' : (at ?? 'One location')} · since {formatDateTime(m.joined_at)}</span>
+                  </span>
+                  {mayRemove(m) ? <Button variant="ghost" loading={busy === m.id} onClick={() => remove(m.id, m.name ?? 'member')} aria-label={`Remove ${m.name ?? m.email ?? 'member'}${at ? ` at ${at}` : ''}`}>Remove</Button> : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
       {wide || places.length > 0 ? (
         <>
           {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
