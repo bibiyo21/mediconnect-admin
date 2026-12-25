@@ -360,6 +360,23 @@ test('each rule says what a manager would otherwise get wrong, only when it appl
   await scan(page);
 });
 
+test('on the narrowest phone (320 px) the open form neither scrolls sideways nor sticks out of its card', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await setup(page);
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Reservation fee').selectOption('PERCENT');
+  await form(page).getByLabel('Follow-up visits').selectOption('REDUCED');
+  await expectNoHorizontalScroll(page);
+  const outside = await form(page).evaluate((el) => {
+    const card = el.closest('.card')!;
+    const edge = card.getBoundingClientRect().right - parseFloat(getComputedStyle(card).paddingRight);
+    return [...el.querySelectorAll('input, select, fieldset, button')].filter((f) => f.getBoundingClientRect().right > edge + 0.5).length;
+  });
+  expect(outside).toBe(0);
+  expect(await axeViolations(page)).toEqual([]);
+});
+
 test('a deadline that was already set is shown and can be kept, not made', async ({ page }) => {
   const server = await setup(page, [saved({ cancellation_rule: 'DEADLINE', free_cancellation_hours: 24 }, 1)]);
   await open(page);

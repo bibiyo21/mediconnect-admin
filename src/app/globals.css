@@ -68,7 +68,7 @@
 .card__title { margin: 0; font-size: var(--font-size-subheading); line-height: var(--line-height-subheading); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-4); }
 .stat { margin: 0; font-size: var(--font-size-display); line-height: var(--line-height-display); font-weight: var(--font-weight-display); font-variant-numeric: tabular-nums; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-4); align-items: start; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--space-4); align-items: start; }
 .details { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-4); margin: 0; }
 .details dt { color: var(--color-text-muted); }
 .details dd { margin: 0; word-break: break-word; }
