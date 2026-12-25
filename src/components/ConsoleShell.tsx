@@ -6,6 +6,8 @@ import { useEffect, type ReactNode } from 'react';
 import { VIEW_ROLES } from '@/lib/clinic-payments';
 import { CONSOLE_ROLES, hasRole, useSession } from '@/lib/session';
 import { UnreadContext, useUnreadCount } from './unread';
+import { useWaitingBookings, WaitingContext, type Waiting } from './waiting';
+import { countText } from '@/lib/approvals';
 import { SessionUnavailable } from './SessionUnavailable';
 import { StepUpProvider } from './StepUp';
 import { Button, StateMessage } from './ui';
@@ -75,7 +77,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   return (
     // Keyed by account: another account taking over the session never inherits this one's loaded data.
     <StepUpProvider key={account.id}>
-      <SignedIn pathname={pathname}>{(unread) => (
+      <SignedIn pathname={pathname} clinic={hasRole(account, 'CLINIC_MANAGER', 'CLINIC_STAFF')}>{(unread, waiting) => (
       <div className="console">
         <header className="console__header">
           <span className="console__brand">
@@ -90,6 +92,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
                 <Link key={n.href} href={n.href} aria-current={current ? 'page' : undefined} className={current ? 'nav-link nav-link--current' : 'nav-link'}>
                   {n.label}
                   {n.href === '/notifications' && unread ? ` (${unread} unread)` : ''}
+                  {n.href === '/appointments' && waiting.rows?.length ? ` (${countText(waiting.rows.length, waiting.more)} to answer)` : ''}
                 </Link>
               );
             })}
@@ -111,8 +114,9 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   );
 }
 
-/** Mounted inside the per-account key, so the count is never carried over to another account. */
-function SignedIn({ pathname, children }: { pathname: string; children: (unread: number | null) => ReactNode }) {
+/** Mounted inside the per-account key, so the counts are never carried over to another account. */
+function SignedIn({ pathname, clinic, children }: { pathname: string; clinic: boolean; children: (unread: number | null, waiting: Waiting) => ReactNode }) {
   const unread = useUnreadCount(pathname);
-  return <UnreadContext.Provider value={unread}>{children(unread.count)}</UnreadContext.Provider>;
+  const waiting = useWaitingBookings(pathname, clinic);
+  return <UnreadContext.Provider value={unread}><WaitingContext.Provider value={waiting}>{children(unread.count, waiting)}</WaitingContext.Provider></UnreadContext.Provider>;
 }

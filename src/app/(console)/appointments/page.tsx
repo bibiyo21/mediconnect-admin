@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { Badge, Button, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
+import { useNow, useWaiting } from '@/components/waiting';
+import { AnswerBy, WaitingBookings } from '@/components/WaitingBookings';
 import { api, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import { addDays, APPOINTMENT_STATUS, manilaToday, patientName, type Appointment, type AppointmentStatus } from '@/lib/appointments';
 import type { ClinicDetail, ClinicSummary } from '@/lib/clinics';
@@ -23,7 +25,7 @@ export default function Appointments() {
       {clinics.loading && !clinics.data ? <StateMessage state="loading" message="Loading your clinics" /> : null}
       {clinics.error ? <StateMessage state="error" message={userMessage(clinics.error)} onRetry={clinics.reload} /> : null}
       {clinics.data && clinics.data.length === 0 ? <StateMessage state="empty" message="You are not a member of any clinic yet. A clinic manager can invite you." /> : null}
-      {clinics.data && clinics.data.length > 0 ? <Queue clinics={clinics.data} /> : null}
+      {clinics.data && clinics.data.length > 0 ? <><WaitingBookings /><Queue clinics={clinics.data} /></> : null}
     </>
   );
 }
@@ -65,6 +67,8 @@ function Queue({ clinics }: { clinics: ClinicSummary[] }) {
 
   const rows = list.data?.rows ?? [];
   const ready = !badRange && !list.loading && !list.error && list.data;
+  const waiting = useWaiting();
+  const now = useNow(rows.some((a) => a.confirm_by));
 
   return (
     <>
@@ -84,7 +88,7 @@ function Queue({ clinics }: { clinics: ClinicSummary[] }) {
         </SelectField>
         <TextField label="From date" type="date" value={from} onChange={(e) => change({ from: e.target.value })} />
         <TextField label="To date" type="date" value={to} min={from || undefined} error={badRange ? 'Choose a date on or after the From date.' : undefined} onChange={(e) => change({ to: e.target.value })} />
-        <Button variant="secondary" onClick={list.reload}>Refresh</Button>
+        <Button variant="secondary" onClick={() => { list.reload(); waiting.refresh(); }}>Refresh</Button>
       </div>
       {locations.error ? <p className="muted" role="status">Locations could not be loaded. The list shows all your locations.</p> : null}
 
@@ -112,6 +116,7 @@ function Queue({ clinics }: { clinics: ClinicSummary[] }) {
                       <Badge tone={APPOINTMENT_STATUS[a.status].tone}>{APPOINTMENT_STATUS[a.status].label}</Badge>
                       {a.needs_rescheduling ? <Badge tone="warning">Needs a new time</Badge> : null}
                     </div>
+                    {a.confirm_by ? <div className="muted small"><AnswerBy appointment={a} now={now} /></div> : null}
                   </td>
                   <td>{a.doctor.display_name} <span className="muted">· {a.service.name}</span></td>
                   <td>{a.location?.name ?? 'Online'}</td>

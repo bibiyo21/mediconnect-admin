@@ -5,17 +5,22 @@ import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ClinicPaymentCard } from '@/components/ClinicPayment';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
+import { useNow, useWaiting } from '@/components/waiting';
+import { AnswerBy } from '@/components/WaitingBookings';
 import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, unwrap, userMessage } from '@/lib/api';
+import { answerRefusal } from '@/lib/approvals';
 import { addDays, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, noShowRefusalText, patientName, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
 import { formatMoney, outcomeUnknown, serverFailed } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
 
-type Action = { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
+type Action = { kind: 'approve' } | { kind: 'decline' } | { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
 /** An action that was sent and got no usable answer. A retry must repeat it exactly. */
 type Pending = Action & { key: string };
-type Outcome = { tone: 'success' | 'warning' | 'error'; text: string };
+type Outcome = { tone: 'success' | 'info' | 'warning' | 'error'; text: string; twoStep?: boolean };
 
 const COPY: Record<Action['kind'], { noun: string; title: string; confirm: string; done: string }> = {
+  approve: { noun: 'approval', title: 'Approve this booking?', confirm: 'Approve booking', done: 'Booking approved. It is now confirmed.' },
+  decline: { noun: 'decline', title: 'Decline this booking?', confirm: 'Decline booking', done: 'Booking declined. The time is released.' },
   propose: { noun: 'proposal', title: 'Propose this time?', confirm: 'Send proposal', done: 'Proposal sent. The appointment has not moved; it moves only if the patient or guardian accepts.' },
   withdraw: { noun: 'withdrawal', title: 'Withdraw this proposal?', confirm: 'Withdraw proposal', done: 'Proposal withdrawn. The appointment stays at its current time.' },
   check_in: { noun: 'check-in', title: 'Check in this patient?', confirm: 'Check in', done: 'Patient checked in.' },
@@ -35,12 +40,21 @@ export default function Appointment() {
   const [slotsVersion, setSlotsVersion] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const outcomeBox = useRef<HTMLDivElement>(null);
+  const waiting = useWaiting();
 
   const { data, error: loadError, loading, reload } = useLoad(async () => {
     const a = unwrap(await api.GET('/appointments/{id}', { params: { path: { id } } })) as AppointmentDetail;
+    // Answered or cancelled by anyone since the count was taken: take it again.
+    if (a.status !== 'PENDING_CONFIRMATION' && waiting.rows?.some((r) => r.id === a.id)) waiting.refresh();
     // A read that shows the wanted result settles an unanswered attempt.
     setPending((p) => {
       if (!p) return p;
+      if ((p.kind === 'approve' || p.kind === 'decline') && a.status !== 'PENDING_CONFIRMATION') {
+        if (p.kind === 'approve' && a.status === 'CONFIRMED') setOutcome({ tone: 'success', text: 'Checked: this booking is now confirmed.' });
+        else if (p.kind === 'decline' && a.cancellation_reason === 'BOOKING_DECLINED') setOutcome({ tone: 'success', text: 'Checked: this booking is now declined.' });
+        else setOutcome({ tone: 'info', text: `Checked: this booking was answered or cancelled meanwhile. It is now ${APPOINTMENT_STATUS[a.status].label.toLowerCase()}.` });
+        return null;
+      }
       const proposal = a.reschedule_proposal;
       if (p.kind === 'propose' && proposal?.starts_at === p.startsAt) {
         setOutcome({ tone: 'success', text: 'Checked: a proposal for that time is now waiting for the patient.' });
@@ -90,6 +104,7 @@ export default function Appointment() {
     setOutcome(result);
     setSlotsVersion((v) => v + 1);
     reload();
+    waiting.refresh();
   };
 
   const submit = async (event: FormEvent) => {
@@ -106,7 +121,11 @@ export default function Appointment() {
       await prepareWrites();
       sent = true;
       const path = { params: { path: { id }, header } };
-      unwrap(attempt.kind === 'propose'
+      unwrap(attempt.kind === 'approve'
+        ? await api.POST('/appointments/{id}/approve', path)
+        : attempt.kind === 'decline'
+          ? await api.POST('/appointments/{id}/decline', path)
+          : attempt.kind === 'propose'
         ? await api.POST('/appointments/{id}/reschedule-proposals', { ...path, body: { slot_id: attempt.slotId } })
         : attempt.kind === 'withdraw'
           ? await api.POST('/appointments/{id}/reschedule-proposals/{proposalId}/withdraw', { params: { path: { id, proposalId: attempt.proposalId }, header } })
@@ -115,15 +134,20 @@ export default function Appointment() {
             : attempt.kind === 'complete'
               ? await api.POST('/appointments/{id}/complete', { ...path, body: { expected_status: attempt.expectedStatus } })
               : await api.POST('/appointments/{id}/no-show', path));
-      finish({ tone: 'success', text: COPY[attempt.kind].done });
+      const still = attempt.kind === 'approve' && data?.needs_rescheduling ? ' It still needs a new time.' : '';
+      finish({ tone: 'success', text: `${COPY[attempt.kind].done}${still}` });
     } catch (e) {
       const code = e instanceof ApiError ? e.code : null;
       const status = e instanceof ApiError ? e.status : null;
       const refused = code === 'INVALID_STATE_TRANSITION' || code === 'SLOT_UNAVAILABLE' || status === 404;
       const changed = attempt.kind === 'complete' ? completeRefusalText(e) : null;
       const unproven = attempt.kind === 'no_show' ? noShowRefusalText(e) : null;
+      const answering = attempt.kind === 'approve' || attempt.kind === 'decline' ? attempt.kind : null;
+      const answered = answering && data ? answerRefusal(e, { kind: answering, startsAt: data.starts_at, now: Date.now(), retried: Boolean(earlier) }) : null;
       if (code === 'IDEMPOTENCY_AUTHORITY_CHANGED' || (earlier && status === 403)) {
         finish({ tone: 'warning', text: 'Your access changed. Your earlier request may have gone through. Check this appointment before doing anything else.' });
+      } else if (answered) {
+        finish(answered);
       } else if (unproven) {
         finish({ tone: 'warning', text: unproven });
       } else if (changed) {
@@ -139,6 +163,11 @@ export default function Appointment() {
       } else {
         if (sent && outcomeUnknown(e)) setPending(attempt);
         setError(e);
+        // The booking is read again before an approval or decline can be sent a second time.
+        if (answering && sent && outcomeUnknown(e)) {
+          setOpen(null);
+          reload();
+        }
       }
     } finally {
       busyRef.current = false;
@@ -150,16 +179,18 @@ export default function Appointment() {
   const proposal = a?.reschedule_proposal ?? null;
   const can = (name: AppointmentDetail['allowed_actions'][number]) => Boolean(a?.allowed_actions.includes(name));
   const when = (iso: string) => formatDateTime(iso, a?.timezone);
+  const waits = a?.status === 'PENDING_CONFIRMATION' && Boolean(a.confirm_by);
+  const now = useNow(waits);
 
   return (
     <>
       <PageHeader
         title={a ? `Appointment ${a.reference_code}` : 'Appointment'}
-        actions={<><Link href="/appointments" className="button-link">Back to appointments</Link><Button variant="secondary" onClick={reload} loading={loading && Boolean(a)}>Refresh</Button></>}
+        actions={<><Link href="/appointments" className="button-link">Back to appointments</Link><Button variant="secondary" onClick={() => { reload(); waiting.refresh(); }} loading={loading && Boolean(a)}>Refresh</Button></>}
       />
 
       <div ref={outcomeBox} tabIndex={-1} className="outcome">
-        {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}
+        {outcome ? <Notice tone={outcome.tone}>{outcome.text}{outcome.twoStep ? <> <Link href="/mfa/setup">Set up two-step sign-in</Link></> : null}</Notice> : null}
       </div>
 
       {loading && !a ? <StateMessage state="loading" message="Loading the appointment" /> : null}
@@ -167,6 +198,28 @@ export default function Appointment() {
 
       {a && !loadError ? (
         <>
+          {waits ? (
+            <Card title="Waiting for your answer">
+              <p><AnswerBy appointment={a} now={now} /></p>
+              {a.needs_rescheduling ? <Notice tone="warning">This visit needs a new time, because the clinic or doctor changed their schedule. Approving confirms the booking but does not move it.</Notice> : null}
+              {can('approve') || can('decline') ? (
+                <>
+                  <p className="muted">If nobody answers in time, the booking expires and the time is released.</p>
+                  {!pending ? (
+                    <div className="row-actions">
+                      {can('approve') ? <Button disabled={loading} onClick={() => start({ kind: 'approve' })}>Approve</Button> : null}
+                      {can('decline') ? <Button variant="danger" disabled={loading} onClick={() => start({ kind: 'decline' })}>Decline</Button> : null}
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <p className="muted">{Date.parse(a.confirm_by!) <= now
+                  ? 'The time to answer has passed. The booking expires shortly and the time is released.'
+                  : 'Your account cannot answer this booking. The clinic’s staff or the doctor can.'}</p>
+              )}
+            </Card>
+          ) : null}
+
           <Card title="Details">
             <div className="badges">
               <Badge tone={APPOINTMENT_STATUS[a.status].tone}>{APPOINTMENT_STATUS[a.status].label}</Badge>
@@ -208,7 +261,7 @@ export default function Appointment() {
             <>
               <Notice tone="warning">No answer to your {COPY[pending.kind].noun} yet. It may or may not have gone through.</Notice>
               <div className="row-actions">
-                <Button variant="secondary" onClick={() => start(pending)}>Try {COPY[pending.kind].noun} again</Button>
+                <Button variant="secondary" disabled={loading} onClick={() => start(pending)}>Try {COPY[pending.kind].noun} again</Button>
               </div>
             </>
           ) : proposal && can('withdraw_reschedule') ? (
@@ -228,6 +281,8 @@ export default function Appointment() {
           <form onSubmit={submit} className="stack">
             <h2 id="confirm-title">{COPY[open.kind].title}</h2>
             <p>
+              {open.kind === 'approve' ? <>{patientName(a)} asked for <strong>{when(a.starts_at)}</strong>. The booking becomes confirmed, and they are told the clinic approved it.{a.needs_rescheduling ? ' This visit needs a new time, and approving does not move it.' : ''}</> : null}
+              {open.kind === 'decline' ? <>The request of {patientName(a)} for <strong>{when(a.starts_at)}</strong> is cancelled and the time is released. They get this notice: “The clinic did not approve your appointment request. Open the app for details.” No reason is sent. This cannot be undone.</> : null}
               {open.kind === 'propose' ? <>From {when(a.starts_at)} to <strong>{when(open.startsAt)}</strong>. Nothing moves unless the patient or guardian accepts. The new time is held for up to 24 hours, less if it is soon.</> : null}
               {open.kind === 'withdraw' ? <>The proposed time <strong>{when(open.startsAt)}</strong> is released. The appointment stays at {when(a.starts_at)}.</> : null}
               {open.kind === 'check_in' ? <>{patientName(a)} has arrived for <strong>{when(a.starts_at)}</strong>. This cannot be undone here.</> : null}
@@ -240,7 +295,7 @@ export default function Appointment() {
             {error && !(pending && serverFailed(error)) ? <Notice tone="error">{error instanceof ApiError && error.code === 'CONCURRENT_MODIFICATION' ? 'Another change is in progress. Please try again.' : userMessage(error)}</Notice> : null}
             <div className="dialog__actions">
               <Button type="button" variant="secondary" disabled={busy} onClick={() => { setOpen(null); if (pending) reload(); }}>{pending ? 'Close and check' : 'Cancel'}</Button>
-              <Button type="submit" variant={open.kind === 'no_show' ? 'danger' : undefined} loading={busy}>{pending ? 'Try again' : COPY[open.kind].confirm}</Button>
+              <Button type="submit" variant={open.kind === 'no_show' || open.kind === 'decline' ? 'danger' : undefined} loading={busy}>{pending ? 'Try again' : COPY[open.kind].confirm}</Button>
             </div>
           </form>
         ) : null}

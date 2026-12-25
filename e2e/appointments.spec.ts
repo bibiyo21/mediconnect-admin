@@ -28,7 +28,8 @@ async function review(page: Page) {
 test('list: filters go to the API, nothing goes into the page URL or storage', async ({ page }) => {
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
   const queries: URLSearchParams[] = [];
-  page.on('request', (r) => { if (LIST_URL.test(r.url())) queries.push(new URL(r.url()).searchParams); });
+  // The console also asks which bookings wait for approval, with no day filter; those are not the list's.
+  page.on('request', (r) => { const q = new URL(r.url()).searchParams; if (LIST_URL.test(r.url()) && !(q.get('status') === 'PENDING_CONFIRMATION' && !q.has('from'))) queries.push(q); });
   await page.goto('/appointments');
   const table = page.getByRole('region', { name: 'Appointments table' });
   await expect(table).toContainText('Testa Patient', { timeout: 60_000 });

@@ -334,7 +334,11 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     proposal = null;
     return r.fulfill(ok(detail()));
   });
-  await page.route(/\/api\/v1\/appointments(\?.*)?$/, (r) => r.fulfill(ok([appointment], { next_cursor: null })));
+  await page.route(/\/api\/v1\/appointments(\?.*)?$/, (r) => {
+    // As the API filters: the console asks for bookings waiting for approval on every page.
+    const wanted = new URL(r.request().url()).searchParams.get('status');
+    return r.fulfill(ok(wanted && wanted !== appointment.status ? [] : [appointment], { next_cursor: null }));
+  });
   await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(ok(detail())));
   await page.route(/\/api\/v1\/doctors\/[^/]+\/availability(\?.*)?$/, (r) => r.fulfill(ok(slots)));
   await page.route(/\/api\/v1\/appointments\/[^/]+\/reschedule-proposals$/, (r) => {
