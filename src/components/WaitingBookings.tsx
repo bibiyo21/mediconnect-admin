@@ -16,37 +16,38 @@ export function AnswerBy({ appointment, now }: { appointment: Pick<Appointment, 
 
 /** The bookings that wait for an answer at all of the person's clinic locations, whatever the list below is filtered to. Nothing when none wait. */
 export function WaitingBookings() {
-  const { rows, more, failed, refresh } = useWaiting();
+  const { rows, more, unchecked, severalClinics, refresh } = useWaiting();
   const now = useNow(Boolean(rows?.length));
-  if (failed) {
-    return (
-      <Notice tone="error">
-        <div className="stack">
-          <span>We could not check for bookings that wait for an answer.</span>
-          <Button variant="secondary" onClick={refresh}>Check again</Button>
-        </div>
-      </Notice>
-    );
-  }
-  if (!rows?.length) return null;
+  const note = unchecked ? (
+    <Notice>
+      <div className="stack">
+        <span>{unchecked === 'some' ? 'We could not check every clinic for bookings that wait for an answer.' : 'We could not check for bookings that wait for an answer.'}</span>
+        <Button variant="secondary" onClick={refresh}>Check again</Button>
+      </div>
+    </Notice>
+  ) : null;
+  if (!rows?.length) return note;
   return (
-    <Card title={`Waiting for your answer (${countText(rows.length, more)})`}>
-      <p className="muted small">A booking that nobody answers in time expires, and the time is released.</p>
-      <ul className="doc-list">
-        {rows.map((a) => (
-          <li key={a.id} className="doc">
-            <div className="doc__head">
-              <p className="doc__title">{formatDateTime(a.starts_at, a.timezone)} · {patientName(a)}</p>
-              <span className="muted small">{a.reference_code}</span>
-            </div>
-            {a.needs_rescheduling ? <p><Badge tone="warning">Needs a new time</Badge></p> : null}
-            <p><AnswerBy appointment={a} now={now} /></p>
-            <p className="muted small">{a.doctor.display_name} · {a.service.name} · {a.location?.name ?? 'Online'}</p>
-            <p><Link href={`/appointments/${a.id}`} className="button-link" aria-label={`Review and answer booking ${a.reference_code}`}>Review and answer</Link></p>
-          </li>
-        ))}
-      </ul>
-      {more ? <p className="muted small">There are more. Choose “Waiting for confirmation” under Status to see them all.</p> : null}
-    </Card>
+    <>
+      {note}
+      <Card title={`Waiting for your answer (${countText(rows.length, more || unchecked === 'some')})`}>
+        <p className="muted small">A booking that nobody answers in time expires, and the time is released.</p>
+        <ul className="doc-list">
+          {rows.map((a) => (
+            <li key={a.id} className="doc">
+              <div className="doc__head">
+                <p className="doc__title">{formatDateTime(a.starts_at, a.timezone)} · {patientName(a)}</p>
+                <span className="muted small">{a.reference_code}</span>
+              </div>
+              {a.needs_rescheduling ? <p><Badge tone="warning">Needs a new time</Badge></p> : null}
+              <p><AnswerBy appointment={a} now={now} /></p>
+              <p className="muted small">{[a.doctor.display_name, a.service.name, severalClinics ? a.location?.clinic_name : null, a.location?.name ?? 'Online'].filter(Boolean).join(' · ')}</p>
+              <p><Link href={`/appointments/${a.id}`} className="button-link" aria-label={`Review and answer booking ${a.reference_code}`}>Review and answer</Link></p>
+            </li>
+          ))}
+        </ul>
+        {more ? <p className="muted small">There are more. Choose {severalClinics ? 'each clinic and ' : ''}“Waiting for confirmation” under Status, with all your locations and no To date.</p> : null}
+      </Card>
+    </>
   );
 }

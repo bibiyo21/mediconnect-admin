@@ -7,7 +7,7 @@ const NOW = Date.parse('2027-01-10T00:00:00Z');
 const row = (id: string, confirm_by: string | undefined, status = 'PENDING_CONFIRMATION') => ({ id, status, confirm_by }) as never;
 const refused = (status: number, code: string, reason?: string, current?: string) =>
   new ApiError(status, { message: 'x', code, reason_code: reason, errors: current ? { current_status: [current] } : {} } as never);
-const context = { kind: 'approve' as const, startsAt: '2027-01-11T01:00:00Z', now: NOW, retried: false };
+const context = { startsAt: '2027-01-11T01:00:00Z', now: NOW, retried: false };
 
 describe('what waits', () => {
   it('keeps only bookings that can still be answered, the nearest deadline first', () => {
@@ -50,6 +50,22 @@ describe('refusals', () => {
     const error = refused(409, 'INVALID_STATE_TRANSITION', 'approval_deadline_passed');
     expect(answerRefusal(error, context)?.text).toContain('the time to answer has passed');
     expect(answerRefusal(error, { ...context, now: Date.parse(context.startsAt) })?.text).toContain('the visit time has already started');
+  });
+
+  it('says an expired booking expired, not that somebody answered it', () => {
+    const error = refused(409, 'INVALID_STATE_TRANSITION', 'not_waiting_approval', 'EXPIRED');
+    const expired = 'Too late: nobody answered in time, so this booking expired and the time was released.';
+    expect(answerRefusal(error, context)).toEqual({ tone: 'warning', text: `${expired} Your request changed nothing.` });
+    expect(answerRefusal(error, { ...context, retried: true })?.text).toBe(expired);
+  });
+
+  it('does not say an earlier try changed a booking that was too late to answer', () => {
+    const error = refused(409, 'INVALID_STATE_TRANSITION', 'approval_deadline_passed');
+    expect(answerRefusal(error, { ...context, retried: true })?.text).toBe('Too late: the time to answer has passed, so the booking expires and the time is released.');
+  });
+
+  it('does not blame the doctor’s place when access is refused, which stops clinic staff too', () => {
+    expect(answerRefusal(refused(403, 'FORBIDDEN'), context)?.text).toBe('You can no longer answer this booking. Your access has changed. Your request changed nothing.');
   });
 
   it('explains no longer allowed, gone and two-step sign-in', () => {

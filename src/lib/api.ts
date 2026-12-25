@@ -16,6 +16,11 @@ const open = new Set<AbortController>();
 
 export const signInNumber = () => signIn;
 
+/** Server clock minus this computer's, from the `Date` header of the last answer (config/cors.php exposes it), as the phone app does. */
+let skew = 0;
+/** The server's time, for deadlines: a computer clock that is wrong must not hide or end one. */
+export const serverNow = () => Date.now() + skew;
+
 export function startSignIn(): void {
   signIn += 1;
   open.forEach((c) => c.abort());
@@ -78,6 +83,8 @@ async function fetchForSignIn(input: RequestInfo | URL): Promise<Response> {
       if (account) request.headers.set('X-Account-Id', account);
     }
     const response = await fetch(request, { signal: controller.signal });
+    const date = Date.parse(response.headers.get('date') ?? '');
+    if (!Number.isNaN(date)) skew = date - Date.now();
     // Read the body now, so an account change while it arrives is seen too.
     const body = await response.arrayBuffer();
     stillSignIn(number);

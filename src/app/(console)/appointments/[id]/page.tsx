@@ -7,8 +7,8 @@ import { ClinicPaymentCard } from '@/components/ClinicPayment';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { useNow, useWaiting } from '@/components/waiting';
 import { AnswerBy } from '@/components/WaitingBookings';
-import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, unwrap, userMessage } from '@/lib/api';
-import { answerRefusal } from '@/lib/approvals';
+import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, serverNow, unwrap, userMessage } from '@/lib/api';
+import { answerRefusal, EXPIRED_TEXT } from '@/lib/approvals';
 import { addDays, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, noShowRefusalText, patientName, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
 import { formatMoney, outcomeUnknown, serverFailed } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
@@ -41,17 +41,22 @@ export default function Appointment() {
   const dialog = useRef<HTMLDialogElement>(null);
   const outcomeBox = useRef<HTMLDivElement>(null);
   const waiting = useWaiting();
+  /** The count is being taken with the next read, so that read does not take it a second time (it shares the reading limit). */
+  const counting = useRef(false);
 
   const { data, error: loadError, loading, reload } = useLoad(async () => {
+    const taken = counting.current;
+    counting.current = false;
     const a = unwrap(await api.GET('/appointments/{id}', { params: { path: { id } } })) as AppointmentDetail;
     // Answered or cancelled by anyone since the count was taken: take it again.
-    if (a.status !== 'PENDING_CONFIRMATION' && waiting.rows?.some((r) => r.id === a.id)) waiting.refresh();
+    if (!taken && a.status !== 'PENDING_CONFIRMATION' && waiting.rows?.some((r) => r.id === a.id)) waiting.refresh();
     // A read that shows the wanted result settles an unanswered attempt.
     setPending((p) => {
       if (!p) return p;
       if ((p.kind === 'approve' || p.kind === 'decline') && a.status !== 'PENDING_CONFIRMATION') {
         if (p.kind === 'approve' && a.status === 'CONFIRMED') setOutcome({ tone: 'success', text: 'Checked: this booking is now confirmed.' });
         else if (p.kind === 'decline' && a.cancellation_reason === 'BOOKING_DECLINED') setOutcome({ tone: 'success', text: 'Checked: this booking is now declined.' });
+        else if (a.status === 'EXPIRED') setOutcome({ tone: 'warning', text: EXPIRED_TEXT });
         else setOutcome({ tone: 'info', text: `Checked: this booking was answered or cancelled meanwhile. It is now ${APPOINTMENT_STATUS[a.status].label.toLowerCase()}.` });
         return null;
       }
@@ -97,14 +102,20 @@ export default function Appointment() {
     setOpen(action);
   };
 
+  /** Reads the appointment and the count again, together. */
+  const readAgain = () => {
+    counting.current = true;
+    reload();
+    waiting.refresh();
+  };
+
   /** Settled one way or another: close, say what happened and read the appointment again. */
   const finish = (result: Outcome) => {
     setPending(null);
     setOpen(null);
     setOutcome(result);
     setSlotsVersion((v) => v + 1);
-    reload();
-    waiting.refresh();
+    readAgain();
   };
 
   const submit = async (event: FormEvent) => {
@@ -143,7 +154,7 @@ export default function Appointment() {
       const changed = attempt.kind === 'complete' ? completeRefusalText(e) : null;
       const unproven = attempt.kind === 'no_show' ? noShowRefusalText(e) : null;
       const answering = attempt.kind === 'approve' || attempt.kind === 'decline' ? attempt.kind : null;
-      const answered = answering && data ? answerRefusal(e, { kind: answering, startsAt: data.starts_at, now: Date.now(), retried: Boolean(earlier) }) : null;
+      const answered = answering && data ? answerRefusal(e, { startsAt: data.starts_at, now: serverNow(), retried: Boolean(earlier) }) : null;
       if (code === 'IDEMPOTENCY_AUTHORITY_CHANGED' || (earlier && status === 403)) {
         finish({ tone: 'warning', text: 'Your access changed. Your earlier request may have gone through. Check this appointment before doing anything else.' });
       } else if (answered) {
@@ -187,7 +198,7 @@ export default function Appointment() {
     <>
       <PageHeader
         title={a ? `Appointment ${a.reference_code}` : 'Appointment'}
-        actions={<><Link href="/appointments" className="button-link">Back to appointments</Link><Button variant="secondary" onClick={() => { reload(); waiting.refresh(); }} loading={loading && Boolean(a)}>Refresh</Button></>}
+        actions={<><Link href="/appointments" className="button-link">Back to appointments</Link><Button variant="secondary" onClick={readAgain} loading={loading && Boolean(a)}>Refresh</Button></>}
       />
 
       <div ref={outcomeBox} tabIndex={-1} className="outcome">
