@@ -6,12 +6,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BookingExample } from '@/components/BookingExample';
 import { WriteForm, useHmoWrite } from '@/components/hmo';
 import { Badge, Button, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
-import { api, ApiError, fieldError, formatDateTime, unwrap, userMessage } from '@/lib/api';
+import { api, ApiError, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import {
   changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, NO_SETTINGS, NO_SHOW, rebaseDraft, STANDARD_DEADLINE, toRequest,
   type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings,
 } from '@/lib/booking-settings';
+import { saveRefusal } from '@/lib/booking-example';
 import type { ClinicDetail } from '@/lib/clinics';
+import { hmoMessage } from '@/lib/hmos';
 import { useSession } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 
@@ -141,6 +143,9 @@ const CancellationRemarks = ({ standard }: { standard: boolean }) => (
     <p className="muted small">{NO_SHOW}</p>
   </>
 );
+
+/** A save the server refused as invalid: its messages name internal fields, so they are reworded. */
+const refusedSave = (error: unknown) => (error instanceof ApiError && error.status === 422 && Object.keys(error.errors).length ? saveRefusal(error.errors) : null);
 
 /** The edit in progress: `base` is what the form started from, the version the save names. */
 interface Editing {
@@ -299,9 +304,10 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, saves, 
             </div>
           ) : null}
           <WriteForm write={write} label={`Booking settings for ${name}`} submitLabel="Save settings" locked={reading} onSubmit={submit}
+            describe={(error) => refusedSave(error)?.message ?? hmoMessage(error)}
             onCancel={(unknown) => { close(); if (unknown) void check(); }}>
             <Fields draft={editing.draft} set={set} isMode={isMode} saved={editing.base.settings}
-              error={(field, api) => errors[field] ?? fieldError(write.error, api)} />
+              error={(field) => errors[field] ?? refusedSave(write.error)?.form[field]} />
           </WriteForm>
         </>
       ) : (
@@ -358,24 +364,24 @@ function Fields({ draft, set, isMode, saved, error }: {
   isMode: boolean;
   /** What the form started from. */
   saved: Settings;
-  error: (field: keyof Draft, apiName: string) => string | undefined;
+  error: (field: keyof Draft) => string | undefined;
 }) {
   const unset = <option value="">{isMode ? 'Same as the location' : 'Not set (standard)'}</option>;
   const hasFee = draft.feeType === 'FIXED' || draft.feeType === 'PERCENT';
   const followup = draft.followRule === 'REDUCED' || draft.followRule === 'WAIVED';
-  const deskError = error('desk', 'desk_methods');
+  const deskError = error('desk');
   const remark = deskRemark(isMode, draft);
   // Not set at a location is the platform's deadline, after which the fee is kept.
   const standard = !isMode && draft.cancel === '';
   return (
     <>
       <div className="grid-2">
-        <SelectField label="Booking confirmation" autoFocus value={draft.approval} onChange={(e) => set({ approval: e.target.value })} error={error('approval', 'approval_mode')}>
+        <SelectField label="Booking confirmation" autoFocus value={draft.approval} onChange={(e) => set({ approval: e.target.value })} error={error('approval')}>
           {unset}
           <option value="AUTO">Confirmed automatically</option>
           <option value="MANUAL">The clinic approves each booking</option>
         </SelectField>
-        <SelectField label="Pay at the clinic" value={draft.payAtClinic} onChange={(e) => set({ payAtClinic: e.target.value })} error={error('payAtClinic', 'pay_at_clinic')}>
+        <SelectField label="Pay at the clinic" value={draft.payAtClinic} onChange={(e) => set({ payAtClinic: e.target.value })} error={error('payAtClinic')}>
           {unset}
           <option value="true">Yes, patients can pay at the clinic</option>
           <option value="false">No, patients pay online</option>
@@ -394,7 +400,7 @@ function Fields({ draft, set, isMode, saved, error }: {
       {deskError ? <p id="desk-error" className="field__error" role="alert">{deskError}</p> : null}
       <p className="muted small">Tick none to leave it {isMode ? 'the same as the location' : 'not set (standard)'}.</p>
       {remark ? <p className="muted small">{remark}</p> : null}
-      <SelectField label="When the patient cancels" value={draft.cancel} onChange={(e) => set({ cancel: e.target.value })} error={error('cancel', 'cancellation_rule')}>
+      <SelectField label="When the patient cancels" value={draft.cancel} onChange={(e) => set({ cancel: e.target.value })} error={error('cancel')}>
         {unset}
         <option value="FREE">The reservation fee is returned</option>
         <option value="NON_REFUNDABLE">The reservation fee is not returned</option>
@@ -407,17 +413,17 @@ function Fields({ draft, set, isMode, saved, error }: {
       {saved.cancellation_rule === 'DEADLINE' ? <p className="muted small">The number of hours cannot be changed here. If you save another rule, you cannot choose the deadline again here.</p> : null}
       <p className="muted small">{NO_SHOW}</p>
       <div className="grid-2">
-        <SelectField label="Reservation fee" value={draft.feeType} onChange={(e) => set({ feeType: e.target.value })} error={error('feeType', 'reservation_fee_type')}>
+        <SelectField label="Reservation fee" value={draft.feeType} onChange={(e) => set({ feeType: e.target.value })} error={error('feeType')}>
           {unset}
           <option value="NONE">No reservation fee</option>
           <option value="FIXED">A fixed amount</option>
           <option value="PERCENT">A percentage of the consultation fee</option>
         </SelectField>
         {draft.feeType === 'FIXED' ? (
-          <TextField label="Fee amount (PHP)" inputMode="decimal" value={draft.feeAmount} onChange={(e) => set({ feeAmount: e.target.value })} error={error('feeAmount', 'reservation_fee_amount')} />
+          <TextField label="Fee amount (PHP)" inputMode="decimal" value={draft.feeAmount} onChange={(e) => set({ feeAmount: e.target.value })} error={error('feeAmount')} />
         ) : null}
         {draft.feeType === 'PERCENT' ? (
-          <TextField label="Fee (% of the consultation fee)" inputMode="decimal" value={draft.feePercent} onChange={(e) => set({ feePercent: e.target.value })} error={error('feePercent', 'reservation_fee_basis_points')} />
+          <TextField label="Fee (% of the consultation fee)" inputMode="decimal" value={draft.feePercent} onChange={(e) => set({ feePercent: e.target.value })} error={error('feePercent')} />
         ) : null}
       </div>
       {hasFee ? (
@@ -426,7 +432,7 @@ function Fields({ draft, set, isMode, saved, error }: {
           {draft.payAtClinic !== 'false' ? <> <span>The reservation fee is always paid online. If patients can pay at the clinic, only the rest is paid there.</span></> : null}
         </p>
       ) : null}
-      <SelectField label="Follow-up visits" value={draft.followRule} onChange={(e) => set({ followRule: e.target.value })} error={error('followRule', 'followup_rule')}>
+      <SelectField label="Follow-up visits" value={draft.followRule} onChange={(e) => set({ followRule: e.target.value })} error={error('followRule')}>
         {unset}
         <option value="STANDARD">Same reservation fee as any visit</option>
         <option value="REDUCED">A smaller reservation fee</option>
@@ -435,19 +441,19 @@ function Fields({ draft, set, isMode, saved, error }: {
       {followup ? (
         <div className="grid-2">
           {draft.followRule === 'REDUCED' ? (
-            <TextField label="A follow-up pays (% of the reservation fee)" inputMode="decimal" value={draft.followPercent} onChange={(e) => set({ followPercent: e.target.value })} error={error('followPercent', 'followup_basis_points')} />
+            <TextField label="A follow-up pays (% of the reservation fee)" inputMode="decimal" value={draft.followPercent} onChange={(e) => set({ followPercent: e.target.value })} error={error('followPercent')} />
           ) : null}
-          <SelectField label="This applies when the new booking is for" value={draft.followApplies} onChange={(e) => set({ followApplies: e.target.value })} error={error('followApplies', 'followup_applies_to')}>
+          <SelectField label="This applies when the new booking is for" value={draft.followApplies} onChange={(e) => set({ followApplies: e.target.value })} error={error('followApplies')}>
             <option value="">Choose</option>
             <option value="FOLLOW_UP_SERVICES">Follow-up services only</option>
             <option value="ANY_SERVICE">Any service</option>
           </SelectField>
-          <SelectField label="The earlier visit was with" value={draft.followScope} onChange={(e) => set({ followScope: e.target.value })} error={error('followScope', 'followup_scope')}>
+          <SelectField label="The earlier visit was with" value={draft.followScope} onChange={(e) => set({ followScope: e.target.value })} error={error('followScope')}>
             <option value="">Choose</option>
             <option value="DOCTOR">The same doctor</option>
             <option value="CLINIC">Any doctor at this clinic</option>
           </SelectField>
-          <TextField label="Within how many days (optional)" inputMode="numeric" hint="Counts completed appointments only, not walk-ins. Leave empty for no time limit." value={draft.followDays} onChange={(e) => set({ followDays: e.target.value })} error={error('followDays', 'followup_window_days')} />
+          <TextField label="Within how many days (optional)" inputMode="numeric" hint="Counts completed appointments only, not walk-ins. Leave empty for no time limit." value={draft.followDays} onChange={(e) => set({ followDays: e.target.value })} error={error('followDays')} />
         </div>
       ) : null}
     </>

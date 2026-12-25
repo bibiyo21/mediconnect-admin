@@ -38,7 +38,7 @@ export function useHmoWrite() {
 export type HmoWrite = ReturnType<typeof useHmoWrite>;
 
 /** A form for one write. While the outcome is unknown the fields are locked: a retry repeats the same request. */
-export function WriteForm({ write, label, submitLabel, danger = false, locked = false, onSubmit, onCancel, children }: {
+export function WriteForm({ write, label, submitLabel, danger = false, locked = false, describe = hmoMessage, onSubmit, onCancel, children }: {
   write: HmoWrite;
   /** Accessible name of the form. */
   label: string;
@@ -46,6 +46,8 @@ export function WriteForm({ write, label, submitLabel, danger = false, locked = 
   danger?: boolean;
   /** The caller is reading something the form will be rebuilt from: no typing or saving until then. Cancel stays. */
   locked?: boolean;
+  /** The words for a failed send, where the server's own are not fit to show. */
+  describe?: (error: unknown) => string;
   onSubmit: () => void;
   /** Gets true when a sent request has no answer yet, so the caller reads the record again. */
   onCancel?: (unknown: boolean) => void;
@@ -58,7 +60,7 @@ export function WriteForm({ write, label, submitLabel, danger = false, locked = 
   return (
     <form className="stack" aria-label={label} onSubmit={submit} noValidate>
       {write.pending ? <Notice tone="warning">We do not know if this went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}
-      {write.error ? <Notice tone="error">{hmoMessage(write.error)}</Notice> : null}
+      {write.error ? <Notice tone="error">{describe(write.error)}</Notice> : null}
       <fieldset className="plain-fieldset stack" disabled={write.busy || write.pending || locked}>
         {children}
       </fieldset>

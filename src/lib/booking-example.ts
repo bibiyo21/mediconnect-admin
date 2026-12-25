@@ -34,6 +34,19 @@ const FIELDS: Record<string, keyof Draft> = {
 };
 
 /**
+ * The same for a refused save, whose fields come unprefixed. A location or service that cannot be saved from here (`scope_id`) is refused
+ * in words written for people, so those are shown.
+ */
+export function saveRefusal(errors: Record<string, string[]>): { form: DraftErrors; message: string } {
+  const form: DraftErrors = {};
+  for (const key of Object.keys(errors)) {
+    const field = FIELDS[key.split('.')[0]];
+    if (field) form[field] = 'MediConnect did not accept this value.';
+  }
+  return { form, message: errors.scope_id?.[0] ?? 'MediConnect did not accept these settings.' };
+}
+
+/**
  * Where the server's refusal of an example (422) belongs: at the form's fields, at the sample fee, or at neither (`other`). Its messages
  * name internal fields and count in centavos, so they are not shown.
  */

@@ -159,7 +159,36 @@ test('wrong amounts are said at the field and nothing is sent; the server’s re
   await save(page);
   await expect(amount).toHaveAttribute('aria-invalid', 'true');
   await expect(amount).toBeFocused();
-  await expect(form(page).getByText('The reservation fee amount is too high.').first()).toBeVisible();
+  await expect(form(page).getByText('MediConnect did not accept this value.')).toBeVisible();
+  await expect(form(page).getByRole('alert').filter({ hasText: 'MediConnect did not accept these settings.' })).toBeVisible();
+  // The server's words name internal fields and count in centavos.
+  await expect(page.getByText('The reservation fee amount is too high.')).toHaveCount(0);
+});
+
+test('a refused save is said in plain words, at the field where there is one', async ({ page }) => {
+  await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  let errors: Record<string, string[]> = { reservation_fee_basis_points: ['The reservation fee basis points field must not be greater than 10000.'] };
+  await page.route(LIST, (r) => (r.request().method() === 'PUT' ? r.fulfill(refuse(422, 'VALIDATION_FAILED', 'Validation failed', errors)) : r.fallback()));
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Reservation fee').selectOption('PERCENT');
+  const percent = form(page).getByLabel('Fee (% of the consultation fee)');
+  await percent.fill('10');
+  await save(page);
+  await expect(percent).toHaveAttribute('aria-invalid', 'true');
+  await expect(percent).toBeFocused();
+  await expect(form(page).getByText('MediConnect did not accept this value.')).toBeVisible();
+  await expect(page.getByText('basis points')).toHaveCount(0);
+
+  errors = { expected_version: ['The expected version field must be an integer.'] };
+  await save(page);
+  await expect(form(page).getByRole('alert')).toHaveText('MediConnect did not accept these settings.');
+  await expect(page.getByText('expected version')).toHaveCount(0);
+
+  // This one is written for people, so it is shown.
+  errors = { scope_id: ['This cannot be saved yet because a temporary change with an end date was set up outside this screen.'] };
+  await save(page);
+  await expect(form(page).getByRole('alert')).toHaveText('This cannot be saved yet because a temporary change with an end date was set up outside this screen.');
 });
 
 test('someone else saved first: what changed is shown, the edits stay, and saving again names the new version', async ({ page }) => {
