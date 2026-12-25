@@ -25,7 +25,7 @@ const visit = (extra: object = {}) => ({
 async function openVisit(page: Page, extra: object = {}, roles = ['CLINIC_STAFF']) {
   await mockApi(page, { roles });
   let current = visit(extra);
-  await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => reply(r, 200, current));
+  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => reply(r, 200, current));
   await page.goto(`/appointments/${APPOINTMENT_ID}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Appointment MC-TEST01' })).toBeVisible({ timeout: 60_000 });
   return { set: (next: object) => { current = visit(next); } };

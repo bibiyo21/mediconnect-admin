@@ -3,15 +3,33 @@
  * decides who may answer and judges every answer; this only reads and words what it says.
  */
 import { ApiError } from '@mediconnect/api-client';
-import { APPOINTMENT_STATUS, type Appointment, type AppointmentStatus } from './appointments';
+import type { components } from '@mediconnect/api-client';
+import { APPOINTMENT_STATUS, type AppointmentStatus } from './appointments';
 
-/** Bookings that can still be answered, the nearest deadline first. An old HMO row waits with no `confirm_by` and cannot be answered. */
-export const waitingRows = <T extends Pick<Appointment, 'status' | 'confirm_by'>>(rows: T[], now: number): T[] =>
-  rows.filter((a) => a.status === 'PENDING_CONFIRMATION' && a.confirm_by !== undefined && Date.parse(a.confirm_by) > now)
-    .sort((a, b) => Date.parse(a.confirm_by!) - Date.parse(b.confirm_by!));
+/** GET /appointments/awaiting-answer: `appointments` are the first 20 by deadline, left out when only the numbers were asked for. */
+export type AwaitingAnswer = components['schemas']['AwaitingAnswerResource'];
 
-/** The list has pages and no total, so a count with more pages behind it is a minimum. */
-export const countText = (count: number, more: boolean) => `${count}${more ? '+' : ''}`;
+/** The server's count stops here, so this many means this many or more. */
+const COUNT_LIMIT = 100;
+
+/**
+ * An answer as it stands at `now`: the server leaves out what can no longer be answered, and time has moved on since. With rows, those
+ * past their deadline go (the order stays the server's); with numbers alone, a nearest deadline that has passed is at least one fewer.
+ */
+export function waitingNow(answer: AwaitingAnswer, now: number) {
+  const { appointments, count, nearest_confirm_by: nearest } = answer;
+  const rows = appointments ? appointments.filter((a) => a.confirm_by !== undefined && Date.parse(a.confirm_by) > now) : null;
+  const passed = appointments && rows ? appointments.length - rows.length : nearest && Date.parse(nearest) <= now ? 1 : 0;
+  return {
+    count: Math.max(count - passed, 0),
+    atLeast: count >= COUNT_LIMIT,
+    rows,
+    /** There are bookings beyond the ones sent. */
+    more: count > (appointments?.length ?? count),
+  };
+}
+
+export const countText = (count: number, atLeast: boolean) => `${count}${atLeast ? '+' : ''}`;
 
 const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 

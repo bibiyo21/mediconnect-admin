@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { Badge, Button, Card, Notice } from '@/components/ui';
-import { useNow, useWaiting } from '@/components/waiting';
+import { useWaiting } from '@/components/waiting';
 import { formatDateTime } from '@/lib/api';
 import { countText, timeLeft } from '@/lib/approvals';
 import { patientName, type Appointment } from '@/lib/appointments';
@@ -14,23 +14,24 @@ export function AnswerBy({ appointment, now }: { appointment: Pick<Appointment, 
   return <>Answer by <strong>{formatDateTime(appointment.confirm_by, appointment.timezone)}</strong> ({appointment.timezone}), {left ? `${left} left` : 'time has passed'}</>;
 }
 
-/** The bookings that wait for an answer at all of the person's clinic locations, whatever the list below is filtered to. Nothing when none wait. */
-export function WaitingBookings() {
-  const { rows, more, unchecked, severalClinics, refresh } = useWaiting();
-  const now = useNow(Boolean(rows?.length));
+/**
+ * The bookings that wait for an answer at all of the person's clinic locations, whatever the list below is filtered to. Nothing when none
+ * wait. Each names its clinic when the person works at several: two locations can have the same name.
+ */
+export function WaitingBookings({ severalClinics }: { severalClinics: boolean }) {
+  const { count, atLeast, rows, more, unchecked, now, refresh } = useWaiting();
   const note = unchecked ? (
     <Notice>
       <div className="stack">
-        <span>{unchecked === 'some' ? 'We could not check every clinic for bookings that wait for an answer.' : 'We could not check for bookings that wait for an answer.'}</span>
+        <span>We could not check for bookings that wait for an answer.</span>
         <Button variant="secondary" onClick={refresh}>Check again</Button>
       </div>
     </Notice>
   ) : null;
-  if (!rows?.length) return note;
+  if (count === null || !rows?.length) return note;
   return (
     <>
-      {note}
-      <Card title={`Waiting for your answer (${countText(rows.length, more || unchecked === 'some')})`}>
+      <Card title={`Waiting for your answer (${countText(count, atLeast)})`}>
         <p className="muted small">A booking that nobody answers in time expires, and the time is released.</p>
         <ul className="doc-list">
           {rows.map((a) => (

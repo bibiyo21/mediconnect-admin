@@ -92,7 +92,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
                 <Link key={n.href} href={n.href} aria-current={current ? 'page' : undefined} className={current ? 'nav-link nav-link--current' : 'nav-link'}>
                   {n.label}
                   {n.href === '/notifications' && unread ? ` (${unread} unread)` : ''}
-                  {n.href === '/appointments' && waiting.rows?.length ? ` (${countText(waiting.rows.length, waiting.more || waiting.unchecked === 'some')} to answer)` : ''}
+                  {n.href === '/appointments' && waiting.count ? ` (${countText(waiting.count, waiting.atLeast)} to answer)` : ''}
                 </Link>
               );
             })}

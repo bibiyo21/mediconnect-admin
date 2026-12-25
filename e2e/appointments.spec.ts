@@ -29,7 +29,7 @@ test('list: filters go to the API, nothing goes into the page URL or storage', a
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
   const queries: URLSearchParams[] = [];
   // The console also asks which bookings wait for approval, with no day filter; those are not the list's.
-  page.on('request', (r) => { const q = new URL(r.url()).searchParams; if (LIST_URL.test(r.url()) && !(q.get('status') === 'PENDING_CONFIRMATION' && !q.has('from'))) queries.push(q); });
+  page.on('request', (r) => { if (LIST_URL.test(r.url())) queries.push(new URL(r.url()).searchParams); });
   await page.goto('/appointments');
   const table = page.getByRole('region', { name: 'Appointments table' });
   await expect(table).toContainText('Testa Patient', { timeout: 60_000 });
@@ -173,7 +173,7 @@ test('no open times, and an appointment outside your clinic', async ({ page }) =
   await page.route(/\/availability(\?.*)?$/, (r) => r.fulfill(json(200, { success: true, data: [], meta: {}, message: null })));
   await page.goto(`/appointments/${APPOINTMENT_ID}`);
   await expect(page.getByText('No open times for this service')).toBeVisible({ timeout: 60_000 });
-  await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(error(404, 'NOT_FOUND', 'Appointment not found.')));
+  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => r.fulfill(error(404, 'NOT_FOUND', 'Appointment not found.')));
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText('Appointment not found.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Review proposal' })).toHaveCount(0);
@@ -193,7 +193,7 @@ test('an unanswered proposal is settled once a read shows it', async ({ page }) 
   await dialog.getByRole('button', { name: 'Send proposal' }).click();
   await expect(dialog).toContainText('We do not know');
   const reschedule_proposal = { id: 'p1', proposed_by: 'CLINIC', starts_at: '2027-01-12T02:00:00Z', ends_at: '2027-01-12T02:20:00Z', expires_at: '2027-01-10T01:00:00Z', free_cancel_until_if_accepted: null };
-  await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(json(200, { success: true, data: { ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal, allowed_actions: ['withdraw_reschedule'] }, meta: {}, message: null })));
+  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => r.fulfill(json(200, { success: true, data: { ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal, allowed_actions: ['withdraw_reschedule'] }, meta: {}, message: null })));
   await dialog.getByRole('button', { name: 'Close and check' }).click();
   await expect(page.getByText('Checked: a proposal for that time')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Try proposal again' })).toHaveCount(0);
@@ -205,7 +205,7 @@ test('an unanswered withdrawal is settled once a read shows the proposal gone', 
     id: 'p1', proposed_by: 'CLINIC', starts_at: '2027-01-12T02:00:00Z', ends_at: '2027-01-12T02:20:00Z', expires_at: '2027-01-10T01:00:00Z', free_cancel_until_if_accepted: null,
   };
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
-  await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(json(200, { success: true, data: {
+  await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => r.fulfill(json(200, { success: true, data: {
     ...appointment, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: current,
     allowed_actions: [current ? 'withdraw_reschedule' : 'propose_reschedule'],
   }, meta: {}, message: null })));
@@ -283,7 +283,7 @@ for (const c of [
 }
 
 const DESK_URL = /\/appointments\/[^/]+\/(check-in|no-show)$/;
-const DETAIL_URL = /\/api\/v1\/appointments\/[^/]+$/;
+const DETAIL_URL = /\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/;
 const detailWith = (status: string, allowed_actions: string[]) => json(200, { success: true, data: { ...appointment, status, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: null, allowed_actions }, meta: {}, message: null });
 
 test('check in, then no-show after confirming', async ({ page }) => {

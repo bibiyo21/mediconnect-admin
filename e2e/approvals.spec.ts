@@ -3,7 +3,8 @@ import { APPOINTMENT_ID, appointment, axeViolations, expectNoHorizontalScroll, m
 
 /** Clinic approval (booking fees increment 6): what waits, until when, and the answer. Synthetic data only. */
 const LIST = /\/api\/v1\/appointments(\?.*)?$/;
-const DETAIL = /\/api\/v1\/appointments\/[^/]+$/;
+const AWAITING = /\/api\/v1\/appointments\/awaiting-answer(\?.*)?$/;
+const DETAIL = /\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/;
 const ANSWER = /\/api\/v1\/appointments\/[^/]+\/(approve|decline)$/;
 
 const body = (status: number, data: object) => ({ status, contentType: 'application/json', body: JSON.stringify(data) });
@@ -18,15 +19,14 @@ const clinics = (n: number) => Array.from({ length: n }, (_, i) => ({
   id: i === 0 ? appointment.location.clinic_id : `01a1ec01-0000-7000-8000-0000000cc0${String(i).padStart(2, '0')}`, name: `Clinic ${i + 1}`, slug: `clinic-${i + 1}`,
 }));
 
-/** The person works at these clinics; `counted` gets the address of each question about what waits in one of them. */
-async function withClinics(page: Page, n: number) {
-  const counted: string[] = [];
-  await page.route('**/api/v1/me/clinics', (r) => r.fulfill(answer(clinics(n))));
-  page.on('request', (r) => {
-    const query = new URL(r.url()).searchParams;
-    if (LIST.test(r.url()) && query.get('status') === 'PENDING_CONFIRMATION' && !query.has('from')) counted.push(query.get('clinic_id')!);
-  });
-  return counted;
+/** The person works at these clinics. */
+const withClinics = (page: Page, n: number) => page.route('**/api/v1/me/clinics', (r) => r.fulfill(answer(clinics(n))));
+
+/** `rows` of each question about what waits: '0' for the numbers only, null when the bookings are wanted too. */
+function questions(page: Page) {
+  const asked: (string | null)[] = [];
+  page.on('request', (r) => { if (AWAITING.test(r.url())) asked.push(new URL(r.url()).searchParams.get('rows')); });
+  return asked;
 }
 
 const goTo = async (page: Page, link: string, heading: string) => {
@@ -37,14 +37,31 @@ const goTo = async (page: Page, link: string, heading: string) => {
 /** 5 hours 20 minutes from now, and a little more so the minutes do not tick over while the page loads. */
 const later = (ms = (5 * 60 + 20) * 60_000 + 55_000) => new Date(Date.now() + ms).toISOString();
 
+type Booking = Record<string, unknown> & { status: string };
+
 interface Server {
-  booking: Record<string, unknown> & { status: string };
+  booking: Booking;
+  /** Further bookings that wait, in the order the server holds them. */
+  others: Booking[];
   reads: number;
   sent: { url: string; key: string | undefined }[];
   /** What the next answer does; by default it is applied. */
   reply: ((r: Route) => Promise<void>) | null;
-  more: boolean;
 }
+
+/** As GET /appointments/awaiting-answer: what can still be answered, 100 at most, the first 20 and no row with `rows=0`. */
+function awaiting(server: Server, url: string) {
+  const all = [server.booking, ...server.others].filter((b) => b.status === 'PENDING_CONFIRMATION' && Date.parse(b.confirm_by as string) > Date.now());
+  const nearest = all.length ? all.map((b) => b.confirm_by as string).sort()[0] : null;
+  const rows = new URL(url).searchParams.get('rows') === '0' ? {} : { appointments: all.slice(0, 20) };
+  return answer({ count: Math.min(all.length, 100), nearest_confirm_by: nearest, ...rows });
+}
+
+/** More bookings that wait, each with a later deadline than the one before. */
+const more = (n: number, over: (i: number) => Record<string, unknown> = () => ({})): Booking[] => Array.from({ length: n }, (_, i) => ({
+  ...appointment, id: `01a1ef01-0000-7000-8000-000000b${String(i).padStart(5, '0')}`, reference_code: `MC-W${String(i).padStart(3, '0')}`,
+  status: 'PENDING_CONFIRMATION', confirm_by: later((6 * 60 + i) * 60_000), needs_rescheduling: false, ...over(i),
+}));
 
 async function setup(page: Page, over: Record<string, unknown> = {}, roles = ['CLINIC_STAFF']) {
   const server: Server = {
@@ -52,15 +69,16 @@ async function setup(page: Page, over: Record<string, unknown> = {}, roles = ['C
       ...appointment, status: 'PENDING_CONFIRMATION', confirm_by: later(), needs_rescheduling: false, history: [], doctor_service_mode_id: 'mode1',
       reschedule_proposal: null, allowed_actions: ['cancel', 'approve', 'decline'], ...over,
     },
-    reads: 0, sent: [], reply: null, more: false,
+    others: [], reads: 0, sent: [], reply: null,
   };
   await mockApi(page, { roles });
   await page.route(LIST, (r) => {
     const wanted = new URL(r.request().url()).searchParams.get('status');
     const rows = !wanted || wanted === server.booking.status ? [server.booking] : [];
-    return r.fulfill(answer(rows, { next_cursor: server.more && wanted === 'PENDING_CONFIRMATION' ? 'next' : null }));
+    return r.fulfill(answer(rows, { next_cursor: null }));
   });
   await page.route(DETAIL, (r) => { server.reads += 1; return r.fulfill(answer(server.booking)); });
+  await page.route(AWAITING, (r) => r.fulfill(awaiting(server, r.request().url())));
   await page.route(ANSWER, (r) => {
     server.sent.push({ url: r.request().url(), key: r.request().headers()['idempotency-key'] });
     if (server.reply) return server.reply(r);
@@ -99,13 +117,17 @@ async function scan(page: Page) {
   }
 }
 
-test('the count is in the navigation on any page, and Appointments lists what waits and until when', async ({ page }) => {
-  const server = await setup(page, { confirm_by: later(), needs_rescheduling: true });
-  const queries: URLSearchParams[] = [];
-  page.on('request', (r) => { if (LIST.test(r.url())) queries.push(new URL(r.url()).searchParams); });
+test('the count is in the navigation on any page from numbers alone, and Appointments lists what waits and until when', async ({ page }) => {
+  await setup(page, { needs_rescheduling: true });
+  const asked = questions(page);
+  const elsewhere: string[] = [];
+  page.on('request', (r) => { if (LIST.test(r.url()) || r.url().endsWith('/me/clinics')) elsewhere.push(r.url()); });
   await page.goto('/notifications');
   await expect(nav(page)).toHaveText('Appointments (1 to answer)', { timeout: 60_000 });
-  expect(Object.fromEntries(queries[0])).toEqual({ as: 'clinic', clinic_id: appointment.location.clinic_id, status: 'PENDING_CONFIRMATION' });
+  await page.waitForLoadState('networkidle');
+  // One question, with no patient in the answer, and nothing per clinic.
+  expect(asked).toEqual(['0']);
+  expect(elsewhere).toEqual([]);
 
   await nav(page).click();
   const waiting = page.getByRole('region', { name: 'Waiting for your answer (1)' });
@@ -113,24 +135,39 @@ test('the count is in the navigation on any page, and Appointments lists what wa
   await expect(waiting).toContainText(/Answer by .+\(Asia\/Manila\), 5 hours 20 minutes left/);
   await expect(waiting).toContainText('Needs a new time');
   await expect(page.getByRole('region', { name: 'Appointments table' })).toContainText('Answer by');
+  expect(asked).toEqual(['0', null]);
   await scan(page);
-
-  server.more = true;
-  await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect(nav(page)).toHaveText('Appointments (1+ to answer)');
-  await expect(page.getByRole('region', { name: 'Waiting for your answer (1+)' })).toContainText('There are more. Choose “Waiting for confirmation” under Status, with all your locations and no To date.');
 
   await page.getByRole('link', { name: 'Review and answer booking MC-TEST01' }).click();
   await expect(approveButton(page)).toBeVisible();
   expect(page.url()).toMatch(new RegExp(`/appointments/${APPOINTMENT_ID}$`));
 });
 
+for (const total of [1, 20, 21, 100]) {
+  test(`with ${total} waiting: the count, the first 20 in the server’s order and whether there are more`, async ({ page }) => {
+    const server = await setup(page);
+    // Not in deadline order: the console shows what the server chose, as it ordered it.
+    server.others = more(total - 1).reverse();
+    const wanted = [server.booking, ...server.others].slice(0, 20).map((b) => b.reference_code as string);
+    const count = total === 100 ? '100+' : String(total);
+    await page.goto('/notifications');
+    await expect(nav(page)).toHaveText(`Appointments (${count} to answer)`, { timeout: 60_000 });
+    await nav(page).click();
+    const waiting = page.getByRole('region', { name: `Waiting for your answer (${count})` });
+    await expect(waiting.getByRole('listitem')).toHaveCount(wanted.length);
+    expect(await waiting.locator('li .doc__head .small').allTextContents()).toEqual(wanted);
+    await expect(waiting.getByText('There are more. Choose “Waiting for confirmation” under Status, with all your locations and no To date.')).toHaveCount(total > 20 ? 1 : 0);
+    if (total === 100) await scan(page);
+  });
+}
+
 test('with nothing waiting the console looks as before', async ({ page }) => {
   await setup(page, { status: 'CONFIRMED', confirm_by: undefined, allowed_actions: ['check_in'] });
   await page.goto('/appointments');
   await expect(page.getByRole('region', { name: 'Appointments table' })).toContainText('Testa Patient', { timeout: 60_000 });
   await expect(nav(page)).toHaveText('Appointments');
-  await expect(page.getByText(/waiting for your answer|Answer by/i)).toHaveCount(0);
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByText(/waiting for your answer|Answer by|could not check/i)).toHaveCount(0);
   await page.getByRole('region', { name: 'Appointments table' }).getByRole('link').first().click();
   await expect(page.getByRole('button', { name: 'Check in' })).toBeVisible();
   await expect(card(page)).toHaveCount(0);
@@ -139,7 +176,7 @@ test('with nothing waiting the console looks as before', async ({ page }) => {
 test('a failed count is said quietly on Appointments and can be asked again; it does not hide the list', async ({ page }) => {
   await setup(page);
   let failing = false;
-  await page.route(LIST, (r) => (failing && !new URL(r.request().url()).searchParams.has('from') ? r.fulfill(refuse(500, 'SERVER_ERROR')) : r.fallback()));
+  await page.route(AWAITING, (r) => (failing ? r.fulfill(refuse(500, 'SERVER_ERROR')) : r.fallback()));
   await page.goto('/appointments');
   await expect(nav(page)).toHaveText('Appointments (1 to answer)', { timeout: 60_000 });
   failing = true;
@@ -152,6 +189,31 @@ test('a failed count is said quietly on Appointments and can be asked again; it 
   await page.getByRole('button', { name: 'Check again' }).click();
   await expect(nav(page)).toHaveText('Appointments (1 to answer)');
   await expect(page.getByText('We could not check')).toHaveCount(0);
+});
+
+test('a failure before anything was seen to wait stays silent', async ({ page }) => {
+  await setup(page);
+  await page.route(AWAITING, (r) => r.fulfill(refuse(429, 'RATE_LIMITED')));
+  const failed = page.waitForResponse((r) => r.status() === 429);
+  await page.goto('/appointments');
+  await failed;
+  await expect(page.getByRole('region', { name: 'Appointments table' })).toContainText('Testa Patient', { timeout: 60_000 });
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByText(/could not check|Waiting for your answer|Too many attempts/)).toHaveCount(0);
+  await expect(nav(page)).toHaveText('Appointments');
+});
+
+test('an account that may no longer answer has nothing waiting, and no error', async ({ page }) => {
+  await setup(page);
+  let refused = false;
+  await page.route(AWAITING, (r) => (refused ? r.fulfill(refuse(403, 'FORBIDDEN')) : r.fallback()));
+  await page.goto('/appointments');
+  await expect(nav(page)).toHaveText('Appointments (1 to answer)', { timeout: 60_000 });
+  refused = true;
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(nav(page)).toHaveText('Appointments');
+  await expect(card(page)).toHaveCount(0);
+  await expect(page.getByText(/could not check|permission/)).toHaveCount(0);
 });
 
 test('approving asks first, says a new time is still needed, sends once and clears the count', async ({ page }) => {
@@ -167,6 +229,7 @@ test('approving asks first, says a new time is still needed, sends once and clea
 
   await approveButton(page).click();
   const dialog = page.getByRole('dialog', { name: 'Approve this booking?' });
+  await expect(dialog).toContainText('they are told the clinic approved it, but that the time may have to change.');
   await expect(dialog).toContainText('approving does not move it');
   await scan(page);
   await dialog.getByRole('button', { name: 'Approve booking' }).click();
@@ -186,6 +249,11 @@ test('approving asks first, says a new time is still needed, sends once and clea
 test('declining says what the patient reads and that no reason is sent; cancel sends nothing', async ({ page }) => {
   const server = await setup(page);
   await openBooking(page);
+  await approveButton(page).click();
+  const approving = page.getByRole('dialog', { name: 'Approve this booking?' });
+  await expect(approving).toContainText('The booking becomes confirmed, and they are told the clinic approved it.');
+  await expect(approving).not.toContainText('may have to change');
+  await approving.getByRole('button', { name: 'Cancel' }).click();
   await declineButton(page).click();
   const dialog = page.getByRole('dialog', { name: 'Decline this booking?' });
   await expect(dialog).toContainText('“The clinic did not approve your appointment request. Open the app for details.” No reason is sent.');
@@ -282,59 +350,63 @@ test('the buttons appear only when the server offers them', async ({ page }) => 
 test('an account without a clinic role asks nothing about waiting bookings', async ({ page }) => {
   await setup(page, {}, ['ADMIN']);
   const asked: string[] = [];
-  page.on('request', (r) => { if (LIST.test(r.url())) asked.push(r.url()); });
+  page.on('request', (r) => { if (AWAITING.test(r.url())) asked.push(r.url()); });
   await page.goto('/notifications');
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible({ timeout: 60_000 });
   await page.waitForLoadState('networkidle');
   expect(asked).toEqual([]);
 });
 
-test('the count is not asked again within a minute of the last answer, but always after Refresh or an answer', async ({ page }) => {
-  await page.clock.install();
+test('one question for each page change and tab return, and at once after Refresh or an answer', async ({ page }) => {
   const server = await setup(page);
-  const counted = await withClinics(page, 12);
+  await withClinics(page, 12);
+  const asked = questions(page);
   await page.goto('/notifications');
   await expect(nav(page)).toHaveText(/to answer/, { timeout: 60_000 });
-  expect(counted).toHaveLength(12);
-
   await goTo(page, 'Appointments', 'Appointments');
-  await goTo(page, 'Notifications', 'Notifications');
-  await goTo(page, 'Appointments', 'Appointments');
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.getByRole('region', { name: 'Appointments table' })).toBeVisible();
-  expect(counted).toHaveLength(12);
+  await goTo(page, 'Notifications', 'Notifications');
+  await expect.poll(() => asked).toEqual(['0', null, '0']);
+  // Answered elsewhere a moment ago: coming back to the tab says so.
+  server.others = more(1);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(nav(page)).toHaveText('Appointments (2 to answer)');
+  server.others = [];
+  await goTo(page, 'Appointments', 'Appointments');
+  await expect(page.getByRole('region', { name: 'Waiting for your answer (1)' })).toBeVisible();
+  expect(asked).toHaveLength(5);
 
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect.poll(() => counted.length).toBe(24);
+  await expect.poll(() => asked.length).toBe(6);
 
-  await page.getByRole('link', { name: 'Review and answer booking MC-TEST01' }).first().click();
+  await page.getByRole('link', { name: 'Review and answer booking MC-TEST01' }).click();
+  await expect(approveButton(page)).toBeVisible();
+  expect(asked).toHaveLength(7);
   await approveButton(page).click();
-  expect(counted).toHaveLength(24);
   await page.getByRole('button', { name: 'Approve booking' }).click();
-  await expect.poll(() => counted.length).toBe(36);
   await expect(card(page)).toHaveCount(0);
   await expect(nav(page)).toHaveText('Appointments');
-  // Once per answer: the booking read again after it does not take the count a second time.
+  // Once per answer: the booking read again after it does not ask a second time.
   await page.waitForTimeout(500);
-  expect(counted).toHaveLength(36);
+  expect(asked).toHaveLength(8);
   expect(server.sent).toHaveLength(1);
-
-  await page.clock.fastForward(61_000);
-  await goTo(page, 'Notifications', 'Notifications');
-  await expect.poll(() => counted.length).toBe(48);
 });
 
-test('a Refresh that has no answer yet is asked again on the next page', async ({ page }) => {
+test('a question with no answer is replaced by the next one', async ({ page }) => {
   await setup(page);
-  const counted = await withClinics(page, 1);
+  let hang = false;
+  await page.route(AWAITING, (r) => (hang ? new Promise<void>(() => {}) : r.fallback()));
+  const asked = questions(page);
   await page.goto('/appointments');
   await expect(nav(page)).toHaveText(/to answer/, { timeout: 60_000 });
-  const before = counted.length;
-  await page.route(LIST, (r) => (new URL(r.request().url()).searchParams.has('from') ? r.fallback() : new Promise<void>(() => {})));
+  const before = asked.length;
+  hang = true;
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect.poll(() => counted.length).toBe(before + 1);
+  await expect.poll(() => asked.length).toBe(before + 1);
+  hang = false;
   await goTo(page, 'Notifications', 'Notifications');
-  await expect.poll(() => counted.length).toBe(before + 2);
+  await expect.poll(() => asked.length).toBe(before + 2);
+  await expect(nav(page)).toHaveText('Appointments (1 to answer)');
 });
 
 for (const [clock, offset] of [['fast', 3_600_000], ['slow', -3_600_000]] as const) {
@@ -342,11 +414,13 @@ for (const [clock, offset] of [['fast', 3_600_000], ['slow', -3_600_000]] as con
     await page.clock.install({ time: Date.now() + offset });
     const inHalfAnHour = later(30 * 60_000);
     const server = await setup(page, { confirm_by: later(40 * 60_000 + 55_000), starts_at: inHalfAnHour });
-    const wanted = (r: Route) => !new URL(r.request().url()).searchParams.has('from');
-    await page.route(LIST, (r) => (wanted(r) ? r.fulfill(dated(answer([server.booking], { next_cursor: null }))) : r.fallback()));
+    await page.route(AWAITING, (r) => r.fulfill(dated(awaiting(server, r.request().url()))));
     await page.route(DETAIL, (r) => r.fulfill(dated(answer(server.booking))));
-    await page.goto('/appointments');
+    // Numbers only: the nearest deadline is judged by the server's clock too.
+    await page.goto('/notifications');
     await expect(nav(page)).toHaveText('Appointments (1 to answer)', { timeout: 60_000 });
+    await nav(page).click();
+    await expect(nav(page)).toHaveText('Appointments (1 to answer)');
     await expect(page.getByRole('region', { name: 'Waiting for your answer (1)' })).toContainText(', 40 minutes left');
     await page.getByRole('link', { name: 'Review and answer booking MC-TEST01' }).click();
     await expect(card(page)).toContainText(', 40 minutes left');
@@ -397,64 +471,63 @@ test('the deadline passes with the page open: it is said, and a press is refused
   await expect(page.locator('.outcome')).toContainText('Too late: the time to answer has passed');
 });
 
-/** Answers each clinic by its number: a booking, nothing, 403 or 500. */
-async function perClinic(page: Page, server: Server, replies: ('booking' | 'none' | 403 | 500)[]) {
-  const all = clinics(replies.length);
-  await page.route(LIST, (r) => {
-    const query = new URL(r.request().url()).searchParams;
-    if (query.has('from')) return r.fallback();
-    const at = all.findIndex((c) => c.id === query.get('clinic_id'));
-    const what = replies[at];
-    if (what === 403 || what === 500) return r.fulfill(refuse(what, what === 403 ? 'FORBIDDEN' : 'SERVER_ERROR'));
-    const location = { ...appointment.location, clinic_id: all[at].id, clinic_name: all[at].name, name: 'Main branch' };
-    const rows = what === 'booking' ? [{ ...server.booking, id: `${APPOINTMENT_ID.slice(0, -1)}${at}`, reference_code: `MC-TEST0${at}`, location }] : [];
-    return r.fulfill(answer(rows, { next_cursor: null }));
-  });
-}
-
-test('several clinics add up, one that answers 403 is left out, and each booking names its clinic', async ({ page }) => {
-  const server = await setup(page);
-  await withClinics(page, 4);
-  await perClinic(page, server, ['booking', 403, 'booking', 'none']);
-  await page.goto('/appointments');
+test('a deadline that passes on an open page lowers the count without asking again', async ({ page }) => {
+  await page.clock.install();
+  const server = await setup(page, { confirm_by: later(2 * 60_000 + 55_000) });
+  server.others = more(1);
+  const asked = questions(page);
+  await page.goto('/notifications');
   await expect(nav(page)).toHaveText('Appointments (2 to answer)', { timeout: 60_000 });
-  const waiting = page.getByRole('region', { name: 'Waiting for your answer (2)' });
-  await expect(waiting.getByRole('listitem').filter({ hasText: 'MC-TEST00' })).toContainText('Clinic 1 · Main branch');
-  await expect(waiting.getByRole('listitem').filter({ hasText: 'MC-TEST02' })).toContainText('Clinic 3 · Main branch');
-  await expect(page.getByText('We could not check')).toHaveCount(0);
-  await scan(page);
+  await page.clock.fastForward('04:00');
+  await expect(nav(page)).toHaveText('Appointments (1 to answer)');
+  expect(asked).toEqual(['0']);
 });
 
-test('one clinic that fails with nothing waiting is not an error on Appointments', async ({ page }) => {
-  const server = await setup(page, { status: 'CONFIRMED', confirm_by: undefined });
-  const counted = await withClinics(page, 3);
-  await perClinic(page, server, ['none', 500, 'none']);
-  const failed = page.waitForResponse((r) => r.status() === 500);
+test('a listed booking whose deadline passes leaves the list and the count', async ({ page }) => {
+  await page.clock.install();
+  const server = await setup(page, { confirm_by: later(2 * 60_000 + 55_000) });
+  server.others = more(1);
   await page.goto('/appointments');
-  await failed;
-  await expect(page.getByRole('region', { name: 'Appointments table' })).toContainText('Testa Patient', { timeout: 60_000 });
-  await expect.poll(() => counted.length).toBeGreaterThanOrEqual(3);
-  await page.waitForLoadState('networkidle');
-  await expect(page.getByText(/could not check|Waiting for your answer/)).toHaveCount(0);
+  const listed = (n: number) => page.getByRole('region', { name: `Waiting for your answer (${n})` }).getByRole('listitem');
+  await expect(listed(2)).toHaveCount(2, { timeout: 60_000 });
+  await page.clock.fastForward('04:00');
+  await expect(listed(1)).toHaveCount(1);
+  await expect(nav(page)).toHaveText('Appointments (1 to answer)');
+});
+
+test('too late before the page’s next minute: nothing on the page still says there is time', async ({ page }) => {
+  const server = await setup(page, { confirm_by: later(8_000), starts_at: '2030-01-11T01:00:00Z' });
+  await openBooking(page);
+  await expect(card(page)).toContainText('less than a minute left');
+  await page.waitForTimeout(8_500);
+  server.reply = (r) => {
+    server.booking = { ...server.booking, allowed_actions: ['cancel'] };
+    return r.fulfill(refuse(409, 'INVALID_STATE_TRANSITION', 'approval_deadline_passed', 'PENDING_CONFIRMATION'));
+  };
+  await approveButton(page).click();
+  await page.getByRole('button', { name: 'Approve booking' }).click();
+  await expect(page.locator('.outcome')).toContainText('Too late: the time to answer has passed');
+  await expect(card(page)).toContainText('The time to answer has passed.', { timeout: 3_000 });
+  await expect(card(page)).not.toContainText('less than a minute');
+  await expect(card(page)).not.toContainText('Your account cannot answer');
   await expect(nav(page)).toHaveText('Appointments');
 });
 
-test('one clinic fails and another has a booking: it is listed, with a quiet note, and the count is a minimum', async ({ page }) => {
-  const server = await setup(page);
-  await withClinics(page, 3);
-  await perClinic(page, server, ['booking', 500, 'none']);
+test('bookings of several clinics each name their clinic, also where the locations share a name', async ({ page }) => {
+  const at = (n: number) => ({ location: { ...appointment.location, clinic_name: `Clinic ${n}`, name: 'Main branch' } });
+  const server = await setup(page, at(1));
+  server.others = more(1, () => at(2));
+  await withClinics(page, 2);
   await page.goto('/appointments');
-  await expect(nav(page)).toHaveText('Appointments (1+ to answer)', { timeout: 60_000 });
-  await expect(page.getByRole('region', { name: 'Waiting for your answer (1+)' })).toContainText('MC-TEST00');
-  await expect(page.getByRole('status').filter({ hasText: 'We could not check every clinic for bookings that wait for an answer.' })).toBeVisible();
-  // The clinic that did not answer is not “more pages”.
-  await expect(page.getByText('There are more.')).toHaveCount(0);
+  const waiting = page.getByRole('region', { name: 'Waiting for your answer (2)' });
+  await expect(waiting.getByRole('listitem').filter({ hasText: 'MC-TEST01' })).toContainText('Clinic 1 · Main branch', { timeout: 60_000 });
+  await expect(waiting.getByRole('listitem').filter({ hasText: 'MC-W000' })).toContainText('Clinic 2 · Main branch');
   await scan(page);
 });
 
 test('another account signing in during an answer never sees the earlier count, and is asked for at once', async ({ page }) => {
   const server = await setup(page);
-  const counted = await withClinics(page, 1);
+  const asked = questions(page);
   await openBooking(page);
   await expect(nav(page)).toHaveText('Appointments (1 to answer)');
   let release!: () => void;
@@ -463,14 +536,14 @@ test('another account signing in during an answer never sees the earlier count, 
   await approveButton(page).click();
   await page.getByRole('button', { name: 'Approve booking' }).click();
   await expect.poll(() => server.sent.length).toBe(1);
-  const before = counted.length;
+  const before = asked.length;
 
-  await page.route(LIST, (r) => r.fulfill(answer([], { next_cursor: null })));
+  await page.route(AWAITING, (r) => r.fulfill(answer({ count: 0, nearest_confirm_by: null })));
   await page.route(DETAIL, (r) => r.fulfill(refuse(404, 'NOT_FOUND')));
   await page.route('**/api/v1/auth/me', (r) => r.fulfill(answer({ id: '01a1ec01-0000-7000-8000-00000000b0ff', email: 'other@example.test', roles: ['CLINIC_STAFF'] })));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('other@example.test')).toBeVisible();
-  await expect.poll(() => counted.length).toBeGreaterThan(before);
+  await expect.poll(() => asked.length).toBeGreaterThan(before);
   release();
   await expect(nav(page)).toHaveText('Appointments');
   await expect(page.getByText('Booking approved')).toHaveCount(0);

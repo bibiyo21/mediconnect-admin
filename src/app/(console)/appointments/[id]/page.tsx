@@ -41,15 +41,9 @@ export default function Appointment() {
   const dialog = useRef<HTMLDialogElement>(null);
   const outcomeBox = useRef<HTMLDivElement>(null);
   const waiting = useWaiting();
-  /** The count is being taken with the next read, so that read does not take it a second time (it shares the reading limit). */
-  const counting = useRef(false);
 
   const { data, error: loadError, loading, reload } = useLoad(async () => {
-    const taken = counting.current;
-    counting.current = false;
     const a = unwrap(await api.GET('/appointments/{id}', { params: { path: { id } } })) as AppointmentDetail;
-    // Answered or cancelled by anyone since the count was taken: take it again.
-    if (!taken && a.status !== 'PENDING_CONFIRMATION' && waiting.rows?.some((r) => r.id === a.id)) waiting.refresh();
     // A read that shows the wanted result settles an unanswered attempt.
     setPending((p) => {
       if (!p) return p;
@@ -104,7 +98,6 @@ export default function Appointment() {
 
   /** Reads the appointment and the count again, together. */
   const readAgain = () => {
-    counting.current = true;
     reload();
     waiting.refresh();
   };
@@ -178,7 +171,7 @@ export default function Appointment() {
         if (answering && sent && outcomeUnknown(e)) {
           setOpen(null);
           setOutcome({ tone: 'warning', text: 'We got no answer from the server. Check the booking below before doing anything else.' });
-          reload();
+          readAgain();
         }
       }
     } finally {
@@ -192,7 +185,7 @@ export default function Appointment() {
   const can = (name: AppointmentDetail['allowed_actions'][number]) => Boolean(a?.allowed_actions.includes(name));
   const when = (iso: string) => formatDateTime(iso, a?.timezone);
   const waits = a?.status === 'PENDING_CONFIRMATION' && Boolean(a.confirm_by);
-  const now = useNow(waits);
+  const now = useNow(waits, data);
 
   return (
     <>
@@ -293,7 +286,7 @@ export default function Appointment() {
           <form onSubmit={submit} className="stack">
             <h2 id="confirm-title">{COPY[open.kind].title}</h2>
             <p>
-              {open.kind === 'approve' ? <>{patientName(a)} asked for <strong>{when(a.starts_at)}</strong>. The booking becomes confirmed, and they are told the clinic approved it.{a.needs_rescheduling ? ' This visit needs a new time, and approving does not move it.' : ''}</> : null}
+              {open.kind === 'approve' ? <>{patientName(a)} asked for <strong>{when(a.starts_at)}</strong>. The booking becomes confirmed, and they are told the clinic approved it{a.needs_rescheduling ? ', but that the time may have to change. This visit needs a new time, and approving does not move it.' : '.'}</> : null}
               {open.kind === 'decline' ? <>The request of {patientName(a)} for <strong>{when(a.starts_at)}</strong> is cancelled and the time is released. They get this notice: “The clinic did not approve your appointment request. Open the app for details.” No reason is sent. This cannot be undone.</> : null}
               {open.kind === 'propose' ? <>From {when(a.starts_at)} to <strong>{when(open.startsAt)}</strong>. Nothing moves unless the patient or guardian accepts. The new time is held for up to 24 hours, less if it is soon.</> : null}
               {open.kind === 'withdraw' ? <>The proposed time <strong>{when(open.startsAt)}</strong> is released. The appointment stays at {when(a.starts_at)}.</> : null}
@@ -306,7 +299,7 @@ export default function Appointment() {
             {pending ? <Notice tone="warning">We do not know if your request went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}
             {error && !(pending && serverFailed(error)) ? <Notice tone="error">{error instanceof ApiError && error.code === 'CONCURRENT_MODIFICATION' ? 'Another change is in progress. Please try again.' : userMessage(error)}</Notice> : null}
             <div className="dialog__actions">
-              <Button type="button" variant="secondary" disabled={busy} onClick={() => { setOpen(null); if (pending) reload(); }}>{pending ? 'Close and check' : 'Cancel'}</Button>
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => { setOpen(null); if (pending) readAgain(); }}>{pending ? 'Close and check' : 'Cancel'}</Button>
               <Button type="submit" variant={open.kind === 'no_show' || open.kind === 'decline' ? 'danger' : undefined} loading={busy}>{pending ? 'Try again' : COPY[open.kind].confirm}</Button>
             </div>
           </form>

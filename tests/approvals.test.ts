@@ -1,23 +1,41 @@
 import { ApiError } from '@mediconnect/api-client';
 import { describe, expect, it } from 'vitest';
-import { answerRefusal, countText, timeLeft, waitingRows } from '@/lib/approvals';
+import { answerRefusal, countText, timeLeft, waitingNow } from '@/lib/approvals';
 
 /** Clinic approval: which bookings wait, the time left and what a refusal says. Synthetic data only. */
 const NOW = Date.parse('2027-01-10T00:00:00Z');
-const row = (id: string, confirm_by: string | undefined, status = 'PENDING_CONFIRMATION') => ({ id, status, confirm_by }) as never;
 const refused = (status: number, code: string, reason?: string, current?: string) =>
   new ApiError(status, { message: 'x', code, reason_code: reason, errors: current ? { current_status: [current] } : {} } as never);
 const context = { startsAt: '2027-01-11T01:00:00Z', now: NOW, retried: false };
 
+/** An answer of GET /appointments/awaiting-answer, with rows when `deadlines` are given. */
+const found = (count: number, nearest: string | null, deadlines?: string[]) =>
+  ({ count, nearest_confirm_by: nearest, ...(deadlines ? { appointments: deadlines.map((confirm_by, i) => ({ id: String(i), confirm_by })) } : {}) }) as never;
+const LATER = '2027-01-12T00:00:00Z';
+const PASSED = '2027-01-09T23:59:59Z';
+
 describe('what waits', () => {
-  it('keeps only bookings that can still be answered, the nearest deadline first', () => {
-    const rows = [row('late', '2027-01-12T00:00:00Z'), row('gone', '2027-01-09T23:59:59Z'), row('old-hmo', undefined), row('done', '2027-01-12T00:00:00Z', 'CONFIRMED'), row('soon', '2027-01-10T00:30:00Z')];
-    expect((waitingRows(rows, NOW) as { id: string }[]).map((a) => a.id)).toEqual(['soon', 'late']);
+  it.each([0, 1, 20, 21, 100])('takes the server’s count of %i, and 100 as 100 or more', (count) => {
+    const rows = Array.from({ length: Math.min(count, 20) }, () => LATER);
+    for (const answer of [found(count, count ? LATER : null), found(count, count ? LATER : null, rows)]) {
+      const now = waitingNow(answer, NOW);
+      expect(countText(now.count, now.atLeast)).toBe(count === 100 ? '100+' : String(count));
+    }
+    expect(waitingNow(found(count, count ? LATER : null, rows), NOW).more).toBe(count > 20);
   });
 
-  it('says a page that was not the last is at least that many', () => {
-    expect(countText(2, false)).toBe('2');
-    expect(countText(20, true)).toBe('20+');
+  it('keeps the server’s order and leaves out a row whose deadline has passed since', () => {
+    const now = waitingNow(found(3, PASSED, ['2027-01-13T00:00:00Z', PASSED, LATER]), NOW);
+    expect(now.rows?.map((a) => a.id)).toEqual(['0', '2']);
+    expect(now).toMatchObject({ count: 2, more: false });
+  });
+
+  it('with numbers alone takes one off once the nearest deadline has passed, and never below none', () => {
+    expect(waitingNow(found(3, PASSED), NOW)).toMatchObject({ count: 2, rows: null });
+    expect(waitingNow(found(1, '2027-01-10T00:00:00Z'), NOW).count).toBe(0);
+    expect(waitingNow(found(0, null), NOW).count).toBe(0);
+    // 100 means 100 or more, so one fewer is only known to be at least 99.
+    expect(countText(waitingNow(found(100, PASSED), NOW).count, true)).toBe('99+');
   });
 });
 

@@ -25,7 +25,7 @@ export default function Appointments() {
       {clinics.loading && !clinics.data ? <StateMessage state="loading" message="Loading your clinics" /> : null}
       {clinics.error ? <StateMessage state="error" message={userMessage(clinics.error)} onRetry={clinics.reload} /> : null}
       {clinics.data && clinics.data.length === 0 ? <StateMessage state="empty" message="You are not a member of any clinic yet. A clinic manager can invite you." /> : null}
-      {clinics.data && clinics.data.length > 0 ? <><WaitingBookings /><Queue clinics={clinics.data} /></> : null}
+      {clinics.data && clinics.data.length > 0 ? <><WaitingBookings severalClinics={clinics.data.length > 1} /><Queue clinics={clinics.data} /></> : null}
     </>
   );
 }
@@ -68,7 +68,7 @@ function Queue({ clinics }: { clinics: ClinicSummary[] }) {
   const rows = list.data?.rows ?? [];
   const ready = !badRange && !list.loading && !list.error && list.data;
   const waiting = useWaiting();
-  const now = useNow(rows.some((a) => a.confirm_by));
+  const now = useNow(rows.some((a) => a.confirm_by), list.data);
 
   return (
     <>

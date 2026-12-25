@@ -340,6 +340,8 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
     return r.fulfill(ok(wanted && wanted !== appointment.status ? [] : [appointment], { next_cursor: null }));
   });
   await page.route(/\/api\/v1\/appointments\/[^/]+$/, (r) => r.fulfill(ok(detail())));
+  // Nothing waits for an answer unless a spec says so (e2e/approvals.spec.ts).
+  await page.route(/\/api\/v1\/appointments\/awaiting-answer(\?.*)?$/, (r) => r.fulfill(ok({ count: 0, nearest_confirm_by: null, appointments: [] })));
   await page.route(/\/api\/v1\/doctors\/[^/]+\/availability(\?.*)?$/, (r) => r.fulfill(ok(slots)));
   await page.route(/\/api\/v1\/appointments\/[^/]+\/reschedule-proposals$/, (r) => {
     const { slot_id } = r.request().postDataJSON() as { slot_id: string };
