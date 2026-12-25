@@ -7,7 +7,7 @@ import { WriteForm, useHmoWrite } from '@/components/hmo';
 import { Badge, Button, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import {
-  changedGroups, DESK_METHODS, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, NO_SETTINGS, rebaseDraft, toRequest,
+  changedGroups, DESK_METHODS, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, NO_SETTINGS, rebaseDraft, toRequest,
   type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings,
 } from '@/lib/booking-settings';
 import type { ClinicDetail } from '@/lib/clinics';
@@ -187,6 +187,11 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
     try {
       const latest = await read();
       if (turn !== closed.current) return setCurrent(latest);
+      if (isExtraCharge(latest.settings)) {
+        setCurrent(latest);
+        close();
+        return setNotice({ tone: 'warning', text: 'These settings were saved somewhere else while you were editing, so your changes were not saved.' });
+      }
       const changes = changedGroups(from.base.settings, latest.settings).map((group) => ({
         group,
         was: describeSetting(group, from.base.settings, isMode),
@@ -272,10 +277,14 @@ function ScopeSettings({ clinicId, scope, title, name, timezone, policy, onSaved
       ) : (
         <>
           <Summary settings={current.settings} isMode={isMode} />
-          <div ref={editButton}>
-            <Button variant="secondary" aria-label={`Edit settings for ${name}`}
-              onClick={() => { setNotice(null); setEditing({ base: current, draft: draftFrom(current.settings) }); }}>Edit settings</Button>
-          </div>
+          {isExtraCharge(current.settings) ? (
+            <p className="muted small">These settings cannot be edited here: MediConnect set up this reservation fee as an extra charge, and saving here would make it part of the consultation fee. Ask MediConnect to change them.</p>
+          ) : (
+            <div ref={editButton}>
+              <Button variant="secondary" aria-label={`Edit settings for ${name}`}
+                onClick={() => { setNotice(null); setEditing({ base: current, draft: draftFrom(current.settings) }); }}>Edit settings</Button>
+            </div>
+          )}
         </>
       )}
     </div>

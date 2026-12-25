@@ -139,6 +139,9 @@ export function rebaseDraft(base: Settings, draft: Draft, latest: Settings): Dra
   return next;
 }
 
+/** A fee that is not part of the consultation fee. Only a row set by hand can hold one; a save from this screen would make it deductible. */
+export const isExtraCharge = (s: Settings) => s.reservation_fee_deductible === false && (s.reservation_fee_type === 'FIXED' || s.reservation_fee_type === 'PERCENT');
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function describeSetting(group: Group, s: Settings, isMode: boolean): string {
@@ -158,8 +161,13 @@ export function describeSetting(group: Group, s: Settings, isMode: boolean): str
       return s.cancellation_rule === 'NON_REFUNDABLE' ? 'The reservation fee is not returned' : 'The reservation fee is returned';
     case 'fee':
       if (s.reservation_fee_type === null) return unset;
-      if (s.reservation_fee_type === 'FIXED') return `${formatMoney({ amount: s.reservation_fee_amount ?? 0, currency: 'PHP' })}, part of the consultation fee`;
-      if (s.reservation_fee_type === 'PERCENT') return `${percentText(s.reservation_fee_basis_points ?? 0)}% of the consultation fee, part of it`;
+      if (s.reservation_fee_type === 'FIXED') {
+        const amount = formatMoney({ amount: s.reservation_fee_amount ?? 0, currency: 'PHP' });
+        return `${amount}, ${isExtraCharge(s) ? 'an extra charge set up by MediConnect' : 'part of the consultation fee'}`;
+      }
+      if (s.reservation_fee_type === 'PERCENT') {
+        return `${percentText(s.reservation_fee_basis_points ?? 0)}% of the consultation fee, ${isExtraCharge(s) ? 'an extra charge set up by MediConnect' : 'part of it'}`;
+      }
       return 'No reservation fee';
     case 'followup': {
       if (s.followup_rule === null) return unset;

@@ -80,6 +80,10 @@ describe('words', () => {
       .toBe('No reservation fee for follow-up services, after a visit with any doctor at this clinic, within 1 day');
     expect(words('desk', { desk_methods: ['CASH', 'BANK_TRANSFER'] })).toBe('Cash, Bank transfer');
   });
+  it('calls a fee that is not deductible an extra charge', () => {
+    expect(words('fee', { reservation_fee_type: 'FIXED', reservation_fee_amount: 5000, reservation_fee_deductible: false })).toBe('₱50.00, an extra charge set up by MediConnect');
+    expect(words('fee', { reservation_fee_type: 'PERCENT', reservation_fee_basis_points: 1250, reservation_fee_deductible: false })).toBe('12.5% of the consultation fee, an extra charge set up by MediConnect');
+  });
 });
 
 describe('when someone else saved first', () => {

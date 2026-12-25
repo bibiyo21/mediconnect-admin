@@ -377,6 +377,37 @@ test('on the narrowest phone (320 px) the open form neither scrolls sideways nor
   expect(await axeViolations(page)).toEqual([]);
 });
 
+const EXTRA = { reservation_fee_type: 'FIXED', reservation_fee_amount: 5000, reservation_fee_deductible: false };
+const REFUSED = 'These settings cannot be edited here: MediConnect set up this reservation fee as an extra charge, and saving here would make it part of the consultation fee. Ask MediConnect to change them.';
+
+test('a fee set up by hand as an extra charge is described as one, and cannot be edited here', async ({ page }) => {
+  await setup(page, [saved(EXTRA, 1)]);
+  await open(page);
+  await expect(scope(page)).toContainText('₱50.00, an extra charge set up by MediConnect');
+  await expect(scope(page)).toContainText(REFUSED);
+  await expect(page.getByRole('button', { name: 'Edit settings for Makati branch' })).toHaveCount(0);
+  // Another scope is not affected.
+  await expect(page.getByRole('button', { name: 'Edit settings for Dr. Ana Reyes · Consultation at Makati branch' })).toBeVisible();
+  await scan(page);
+});
+
+test('an extra charge saved while the form is open closes it, so it cannot be saved over', async ({ page }) => {
+  const server = await setup(page, [saved({ approval_mode: 'AUTO' }, 1)]);
+  await page.route(LIST, (r) => {
+    if (r.request().method() !== 'PUT') return r.fallback();
+    server.current = [saved(EXTRA, 2)];
+    return r.fulfill(refuse(409, 'CONCURRENT_MODIFICATION', 'Changed.'));
+  });
+  await open(page);
+  await edit(page);
+  await form(page).getByLabel('Booking confirmation').selectOption('MANUAL');
+  await save(page);
+  await expect(scope(page)).toContainText('your changes were not saved');
+  await expect(scope(page)).toContainText(REFUSED);
+  await expect(form(page)).toHaveCount(0);
+  await scan(page);
+});
+
 test('a deadline that was already set is shown and can be kept, not made', async ({ page }) => {
   const server = await setup(page, [saved({ cancellation_rule: 'DEADLINE', free_cancellation_hours: 24 }, 1)]);
   await open(page);
