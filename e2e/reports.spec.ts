@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll, mockApi, operationalReport } from './helpers';
-import { type Data, type Nullable } from '../tests/contract';
+import { type Data } from '../tests/contract';
 
 const REPORTS = /\/api\/v1\/admin\/reports(\?.*)?$/;
 
@@ -136,7 +136,7 @@ test.describe('content', () => {
   test('hides money when the API withholds it', async ({ page }) => {
     await mockApi(page, { roles: ['MEDICAL_ADMIN'] });
     await recordReports(page, (route) => route.fulfill(json(200, {
-      success: true, data: { ...operationalReport, money: null } satisfies Nullable<Report, 'money'>, meta: '', message: null,
+      success: true, data: { ...operationalReport, money: null } satisfies Report, meta: '', message: null,
     })));
     await page.goto('/reports');
     await expect(page.getByText('Amounts are not shown for your role.')).toBeVisible({ timeout: 60_000 });

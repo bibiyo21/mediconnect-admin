@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import type { Answer as ResetAnswer } from '../src/components/StaffMfaReset';
-import { type Data, type Nullable, type Schema } from '../tests/contract';
+import { type Data, type Schema } from '../tests/contract';
 import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
 
 /** 6P-4: new recovery codes, the password at two-step setup, the reset of a staff member's two-step sign-in and its approval. */
@@ -12,7 +12,7 @@ const fail = (status: number, code: string, message: string) => reply(status, { 
 const STAFF = '01a1ec01-0000-7000-8000-00000000b003';
 type User = Schema<'AdminUserResource'>;
 const staff = (over: Partial<User> = {}): User => ({ id: STAFF, email: 'clinic.staff@example.test', mobile_masked: null, status: 'ACTIVE', roles: ['CLINIC_STAFF'], first_name: 'Cora', last_name: 'Reyes', mfa_enrolled: true, deletion_requested_at: null, last_login_at: '2026-11-18T02:00:00Z', created_at: '2026-11-15T01:00:00Z', ...over });
-type Grant = Nullable<Data<'/admin/role-grant-requests'>[number], 'decided_by' | 'decided_at' | 'decision_reason' | 'target_mfa_reset_at'>;
+type Grant = Data<'/admin/role-grant-requests'>[number];
 const request = (over: Partial<Grant> = {}): Grant => ({
   id: '01a1ff01-0000-7000-8000-0000000000a1', role: 'FINANCE_OFFICER', action: 'MFA_RESET', status: 'PENDING',
   target: { id: STAFF, email: 'finance.officer.with.a.very.long.address@example.test' }, requested_by: { id: 'u2', email: 'first.super.admin@example.test' },

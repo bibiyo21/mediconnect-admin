@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { APPOINTMENT_ID, appointment, axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
-import { type Data, type Nullable, type Schema } from '../tests/contract';
+import { type Data, type Schema } from '../tests/contract';
 
 type Detail = Data<'/appointments/{id}'>;
 type Payment = Schema<'ClinicPaymentResource'>;
@@ -15,7 +15,7 @@ const payment = (extra: Partial<Payment> = {}): Payment => ({
   id: PAYMENT_ID, appointment_id: APPOINTMENT_ID, amount_due: 50_000, amount_collected: 40_000, currency: 'PHP',
   shortfall_reason: 'CLINIC_DISCOUNT', commission_amount: 4_000, recorded_at: '2027-01-11T03:00:00Z', voided_at: null, void_reason: null, ...extra,
 });
-type Row = Nullable<Data<'/admin/clinic-payments'>[number], 'payment'>;
+type Row = Data<'/admin/clinic-payments'>[number];
 const row = (extra: Partial<Row> = {}): Row => ({
   appointment_id: APPOINTMENT_ID, reference_code: 'MC-TEST01', clinic, location: { id: appointment.location.id, name: 'Makati branch' },
   doctor: appointment.doctor, starts_at: appointment.starts_at, timezone: 'Asia/Manila', fee_amount: 50_000, currency: 'PHP', missing_group: null, payment: payment(), ...extra,

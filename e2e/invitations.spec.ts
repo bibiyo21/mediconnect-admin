@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
-import { type Data, type Nullable } from '../tests/contract';
+import { type Data } from '../tests/contract';
 
 /** Clinic member invitations (HAG-125): the clinic invites, sees what is waiting, and withdraws. Synthetic data only. */
 const CLINIC = '/clinics/01a1ec01-0000-7000-8000-00000000c001';
@@ -9,7 +9,7 @@ const ONE = /\/api\/v1\/clinics\/[^/]+\/member-invitations\/[^/?]+$/;
 const LONG = 'a.very.long.address.without.any.break.point.for.the.narrow.screen@subdomain.example.test';
 
 const body = (status: number, data: object) => ({ status, contentType: 'application/json', body: JSON.stringify(data) });
-type Invitation = Nullable<Data<'/clinics/{clinicId}/member-invitations'>[number], 'contact' | 'clinic_location_id'>;
+type Invitation = Data<'/clinics/{clinicId}/member-invitations'>[number];
 /** A made-up success, with its type: `answer<Data<'/path'>>(...)`. */
 const answer = <T = never,>(data: NoInfer<T>, meta: object) => body(200, { success: true, data, meta, message: null });
 const refuse = (status: number, code: string, message: string) => body(status, { success: false, message, errors: {}, code, request_id: null });

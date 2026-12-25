@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
 import type { paths } from '@mediconnect/api-client';
-import { type Data, type Nullable, type Schema } from '../tests/contract';
+import { type Data, type Schema } from '../tests/contract';
 
 /** A clinic's booking settings (booking fees increment 16), for its manager. Synthetic data only. */
 const CLINIC_ID = '01a1ec01-0000-7000-8000-00000000c001';
@@ -14,7 +14,7 @@ const EFFECT = 'These settings are not used yet. You can prepare them now; booki
 const body = (status: number, data: object) => ({ status, contentType: 'application/json', body: JSON.stringify(data) });
 type Policy = Schema<'BookingPolicyResource'>;
 type Settings = Policy['settings'];
-type Version = Nullable<Schema<'BookingPolicyVersionResource'>, 'changed_by' | 'effective_until'>;
+type Version = Schema<'BookingPolicyVersionResource'>;
 type Put = paths['/clinics/{clinicId}/booking-policies']['put']['requestBody']['content']['application/json'];
 /** A made-up success, with its type: `answer<Data<'/path'>>(...)`. */
 const answer = <T = never,>(data: NoInfer<T>, meta: object = {}) => body(200, { success: true, data, meta, message: null });
@@ -33,7 +33,7 @@ const paged = (rows: Version[], page = 1, lastPage = 1) => answer<Version[]>(row
 
 interface Sent { key: string | undefined; body: Put }
 
-type Mode = Nullable<Data<'/clinics/{clinicId}/service-modes'>[number], 'service_mode' | 'service_mode_id' | 'effective_from'>;
+type Mode = Data<'/clinics/{clinicId}/service-modes'>[number];
 
 /** A clinic manager, one location and one service mode. `current` is what the server holds; a test may change it. */
 async function setup(page: Page, start = [policy()]) {
