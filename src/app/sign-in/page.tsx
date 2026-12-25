@@ -49,7 +49,7 @@ export default function SignIn() {
         {/* eslint-disable-next-line @next/next/no-img-element -- static SVG; next/image adds nothing here */}
         <img src="/assets/brand/logo-mark.svg" alt="" width={56} height={56} className="brand-mark auth__logo" />
         <h1>MediConnect Console</h1>
-        <p className="muted">Sign in with your staff account. You will be asked for a code from your authenticator app.</p>
+        <p className="muted">Sign in with your staff account. You may be asked for a code from your authenticator app.</p>
         {error && !fieldError(error, 'identifier') && !fieldError(error, 'password') ? <Notice tone="error">{userMessage(error)}</Notice> : null}
         <TextField label="Email or mobile number" autoComplete="username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} error={fieldError(error, 'identifier')} required />
         <TextField label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} error={fieldError(error, 'password')} required />

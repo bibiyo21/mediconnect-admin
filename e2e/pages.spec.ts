@@ -54,3 +54,9 @@ test('the current section is marked in the navigation', async ({ page }) => {
   await page.goto('/audit-logs');
   await expect(page.getByRole('link', { name: 'Audit logs' })).toHaveAttribute('aria-current', 'page', { timeout: 60_000 });
 });
+
+test('the sign-in page does not promise everyone a code: front desk staff are not asked for one', async ({ page }) => {
+  await mockApi(page, { session: 'signedOut' });
+  await page.goto('/sign-in');
+  await expect(page.getByText('Sign in with your staff account. You may be asked for a code from your authenticator app.')).toBeVisible({ timeout: 60_000 });
+});
