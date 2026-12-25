@@ -842,6 +842,8 @@ async function planned(page: Page) {
   const older = version({ version: 1, effective_from: '2026-12-01T02:00:00+00:00', changed: ['pay_at_clinic'] });
   const server = await setup(page, [policy({ version: 3, effective_from: next.effective_from }, next.settings)]);
   server.history = [next, inForce, older];
+  // Before the planned start, whatever day the test runs.
+  await page.clock.setFixedTime(new Date('2026-12-25T00:00:00Z'));
   return server;
 }
 
