@@ -25,10 +25,11 @@ export function WaitingBookings({ severalClinics }: { severalClinics: boolean })
   const list = useRef<HTMLUListElement>(null);
   const pressed = useRef(false);
   useEffect(() => {
-    if (!pressed.current || !rows?.length) return;
+    // Any answer ends the press, also one with nothing to go to: a booking that appears later must not take the keyboard.
+    if (!pressed.current || refreshing) return;
     pressed.current = false;
     list.current?.querySelector('a')?.focus();
-  }, [rows]);
+  }, [rows, refreshing]);
   const note = unchecked ? (
     <Notice>
       <div className="stack">

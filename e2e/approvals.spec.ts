@@ -575,3 +575,26 @@ test('when every listed booking has passed and others wait, the card stays and R
   await expect(left.getByText('There are more.', { exact: false })).toHaveCount(0);
   await expect(left.getByRole('link', { name: 'Review and answer booking MC-W019' })).toBeFocused();
 });
+
+test('a Refresh that finds nothing does not take the keyboard when a booking waits later (F-6)', async ({ page }) => {
+  await page.clock.install();
+  const soon = later(2 * 60_000 + 55_000);
+  const server = await setup(page, { confirm_by: soon });
+  server.others = more(21, () => ({ confirm_by: soon }));
+  await page.goto('/appointments');
+  await expect(page.getByRole('region', { name: 'Waiting for your answer (22)' }).getByRole('listitem')).toHaveCount(20, { timeout: 60_000 });
+  await page.clock.fastForward('04:00');
+  const left = page.getByRole('region', { name: 'Waiting for your answer (2)' });
+  // By then nothing waits.
+  server.booking = { ...server.booking, status: 'EXPIRED', confirm_by: undefined, allowed_actions: [] };
+  server.others = [];
+  await left.getByRole('button', { name: 'Refresh' }).press('Enter');
+  await expect(page.getByText('Waiting for your answer', { exact: false })).toHaveCount(0);
+
+  const status = page.getByLabel('Status');
+  await status.focus();
+  server.others = more(1);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByRole('region', { name: 'Waiting for your answer (1)' }).getByRole('listitem')).toHaveCount(1);
+  await expect(status).toBeFocused();
+});
