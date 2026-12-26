@@ -55,3 +55,23 @@ export function noShowRefusalText(error: unknown): string | null {
     ? 'A no-show cannot be recorded for an online visit yet, because MediConnect does not record who joined. Nothing was changed.'
     : null;
 }
+
+/** An action whose notice can name what the booking is, and the booking as the page had it when it was sent. */
+export type ActionAfter = { kind: 'approve' | 'waive' | 'propose' | 'withdraw'; before: AppointmentDetail };
+
+/** The notice once the booking has been read again (check-fees27 C-1): the usual sentence only if that read agrees with it. */
+export function afterAction({ kind, before }: ActionAfter, done: string, now: AppointmentDetail): { tone: 'success' | 'info'; text: string } {
+  const label = APPOINTMENT_STATUS[now.status].label.toLowerCase();
+  const confirms = kind === 'approve' || kind === 'waive';
+  if (confirms ? now.status !== 'CONFIRMED' : now.status !== before.status) {
+    return { tone: 'info', text: `${done} ${kind === 'approve' ? 'It' : 'The booking'} is now ${label}.` };
+  }
+  if (!confirms && now.starts_at !== before.starts_at) return { tone: 'info', text: `${done} The booking has moved. See its time below.` };
+  const rest = {
+    approve: `It is now confirmed.${now.needs_rescheduling ? ' It still needs a new time.' : ''}`,
+    waive: 'The visit is confirmed.',
+    propose: 'The appointment has not moved; it moves only if the patient or guardian accepts.',
+    withdraw: 'The appointment stays at its current time.',
+  }[kind];
+  return { tone: 'success', text: `${done} ${rest}` };
+}

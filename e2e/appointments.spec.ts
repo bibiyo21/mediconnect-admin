@@ -513,3 +513,32 @@ test('after a 500 only "we do not know" is said', async ({ page }) => {
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
 });
+
+const waiting = { id: '01a1ef01-0000-7000-8000-0000000000e1', starts_at: '2027-01-12T02:00:00Z', proposed_by: 'CLINIC', expires_at: '2027-01-10T02:00:00Z' } as NonNullable<Detail['reschedule_proposal']>;
+
+/** A proposal or withdrawal is saved and the booking is cancelled before it is read again (check-fees27 C-1). */
+for (const c of [
+  { name: 'proposal sent', before: { ...booked, allowed_actions: ['propose_reschedule'] } as Detail, url: PROPOSE_URL, text: 'Proposal sent. The booking is now cancelled.' },
+  { name: 'proposal withdrawn', before: { ...booked, allowed_actions: ['withdraw_reschedule'], reschedule_proposal: waiting } as Detail, url: /\/reschedule-proposals\/[^/]+\/withdraw$/, text: 'Proposal withdrawn. The booking is now cancelled.' },
+]) {
+  test(`cancelled at the same moment: ${c.name}, and the notice says what the booking is now`, async ({ page }) => {
+    await mockApi(page, { roles: ['CLINIC_STAFF'] });
+    let current = c.before;
+    await page.route(/\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/, (r) => r.fulfill(ok<Detail>(current)));
+    await page.route(c.url, (r) => {
+      current = { ...booked, status: 'CANCELLED' };
+      return r.fulfill(ok<Detail>(c.before));
+    });
+    await page.goto(`/appointments/${APPOINTMENT_ID}`);
+    if (c.before.reschedule_proposal) {
+      await page.getByRole('button', { name: 'Withdraw proposal' }).click({ timeout: 60_000 });
+      await page.getByRole('dialog').getByRole('button', { name: 'Withdraw proposal' }).click();
+    } else {
+      await page.getByRole('radio', { name: /10:00/ }).check({ timeout: 60_000 });
+      await page.getByRole('button', { name: 'Review proposal' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Send proposal' }).click();
+    }
+    await expect(page.locator('.outcome')).toHaveText(c.text);
+    await expect(page.locator('main')).not.toContainText(/has not moved|stays at its current time/);
+  });
+}

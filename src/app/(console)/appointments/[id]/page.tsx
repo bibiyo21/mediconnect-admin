@@ -10,21 +10,21 @@ import { AnswerBy } from '@/components/WaitingBookings';
 import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, serverNow, unwrap, userMessage } from '@/lib/api';
 import { answerRefusal, EXPIRED_TEXT } from '@/lib/approvals';
 import { canWaive, expiryText, paidOnlineText, RETURNED_TEXT, WAIVER_REASONS, waivedText, waiverRefusal, type FeeWaiverReason } from '@/lib/booking-fees';
-import { addDays, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, noShowRefusalText, patientName, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
+import { addDays, afterAction, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, noShowRefusalText, patientName, type ActionAfter, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
 import { formatMoney, outcomeUnknown, serverFailed } from '@/lib/refunds';
 import { useLoad } from '@/lib/useLoad';
 
 type Action = { kind: 'approve' } | { kind: 'decline' } | { kind: 'waive'; reason: FeeWaiverReason | '' } | { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
 /** An action that was sent and got no usable answer. A retry must repeat it exactly. */
 type Pending = Action & { key: string };
-type Outcome = { tone: 'success' | 'info' | 'warning' | 'error'; text: string; twoStep?: boolean };
+type Outcome = { tone: 'success' | 'info' | 'warning' | 'error'; text: string; twoStep?: boolean; after?: ActionAfter };
 
 const COPY: Record<Action['kind'], { noun: string; title: string; confirm: string; done: string }> = {
-  approve: { noun: 'approval', title: 'Approve this booking?', confirm: 'Approve booking', done: 'Booking approved. It is now confirmed.' },
+  approve: { noun: 'approval', title: 'Approve this booking?', confirm: 'Approve booking', done: 'Booking approved.' },
   decline: { noun: 'decline', title: 'Decline this booking?', confirm: 'Decline booking', done: 'Booking declined. The time is released.' },
-  waive: { noun: 'waiver', title: 'Waive the reservation fee?', confirm: 'Waive fee', done: 'Reservation fee waived. The visit is confirmed.' },
-  propose: { noun: 'proposal', title: 'Propose this time?', confirm: 'Send proposal', done: 'Proposal sent. The appointment has not moved; it moves only if the patient or guardian accepts.' },
-  withdraw: { noun: 'withdrawal', title: 'Withdraw this proposal?', confirm: 'Withdraw proposal', done: 'Proposal withdrawn. The appointment stays at its current time.' },
+  waive: { noun: 'waiver', title: 'Waive the reservation fee?', confirm: 'Waive fee', done: 'Reservation fee waived.' },
+  propose: { noun: 'proposal', title: 'Propose this time?', confirm: 'Send proposal', done: 'Proposal sent.' },
+  withdraw: { noun: 'withdrawal', title: 'Withdraw this proposal?', confirm: 'Withdraw proposal', done: 'Proposal withdrawn.' },
   check_in: { noun: 'check-in', title: 'Check in this patient?', confirm: 'Check in', done: 'Patient checked in.' },
   no_show: { noun: 'no-show', title: 'Mark as no-show?', confirm: 'Mark as no-show', done: 'Marked as no-show.' },
   complete: { noun: 'completion', title: 'Mark this visit completed?', confirm: 'Mark visit completed', done: 'Visit marked completed.' },
@@ -160,9 +160,11 @@ export default function Appointment() {
             : attempt.kind === 'complete'
               ? await api.POST('/appointments/{id}/complete', { ...path, body: { expected_status: attempt.expectedStatus } })
               : await api.POST('/appointments/{id}/no-show', path));
-      const still = attempt.kind === 'approve' && data?.needs_rescheduling ? ' It still needs a new time.' : '';
+      const after: ActionAfter | undefined = data && (attempt.kind === 'approve' || attempt.kind === 'waive' || attempt.kind === 'propose' || attempt.kind === 'withdraw')
+        ? { kind: attempt.kind, before: data }
+        : undefined;
       const back = attempt.kind === 'decline' && data && paidOnlineText(data) ? ' What was paid online is returned automatically.' : '';
-      finish({ tone: 'success', text: `${COPY[attempt.kind].done}${still}${back}` });
+      finish({ tone: 'success', text: `${COPY[attempt.kind].done}${back}`, after });
     } catch (e) {
       const code = e instanceof ApiError ? e.code : null;
       const status = e instanceof ApiError ? e.status : null;
@@ -217,6 +219,8 @@ export default function Appointment() {
   const now = useNow(waits, data);
   const paid = a ? paidOnlineText(a) : null;
   const expired = a ? expiryText(a) : null;
+  // What the booking is now is said only from a read made after the action: someone else may have changed it meanwhile.
+  const said = outcome?.after && a && !loadError && a !== outcome.after.before ? { ...outcome, ...afterAction(outcome.after, outcome.text, a) } : outcome;
 
   return (
     <>
@@ -226,7 +230,7 @@ export default function Appointment() {
       />
 
       <div ref={outcomeBox} tabIndex={-1} className="outcome">
-        {outcome ? <Notice tone={outcome.tone}>{outcome.text}{outcome.twoStep ? <> <Link href="/mfa/setup">Set up two-step sign-in</Link></> : null}</Notice> : null}
+        {said ? <Notice tone={said.tone}>{said.text}{said.twoStep ? <> <Link href="/mfa/setup">Set up two-step sign-in</Link></> : null}</Notice> : null}
       </div>
 
       {loading && !a ? <StateMessage state="loading" message="Loading the appointment" /> : null}
@@ -343,7 +347,7 @@ export default function Appointment() {
                 <ul className="plain-list">
                   <li>The visit is confirmed now.</li>
                   <li>The patient pays everything, {formatMoney(a.fee)}, at the clinic. Nothing is paid online.</li>
-                  <li>If money still arrives from a payment they started, all of it is returned to them.</li>
+                  <li>If money still arrives from a payment they started, all of it is returned after Finance approves it.</li>
                   <li>This cannot be withdrawn.</li>
                 </ul>
                 <div ref={reasonField}>

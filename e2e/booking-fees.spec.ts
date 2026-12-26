@@ -106,7 +106,7 @@ test('the waiver says what happens, needs a listed reason and is confirmed by ke
   await expect(box.getByRole('heading', { name: 'Waive the reservation fee?' })).toBeVisible();
   for (const text of [
     'The visit is confirmed now.', 'The patient pays everything, ₱500.00, at the clinic. Nothing is paid online.',
-    'If money still arrives from a payment they started, all of it is returned to them.', 'This cannot be withdrawn.',
+    'If money still arrives from a payment they started, all of it is returned after Finance approves it.', 'This cannot be withdrawn.',
   ]) await expect(box).toContainText(text);
   await expect(reason(page).locator('option')).toHaveText(['Choose a reason', 'Follow-up visit', 'The patient cannot pay online', 'Clinic mistake', 'Goodwill', 'Other']);
   await expect(box.locator('input, textarea')).toHaveCount(0);
@@ -295,3 +295,17 @@ for (const c of [
     await scan(page);
   });
 }
+
+/** The waiver is saved and the patient cancels before the booking is read again (check-fees27 C-1). */
+test('waived and cancelled at the same moment: the notice says what the booking is now', async ({ page }) => {
+  const server = await setup(page, unpaid);
+  await openBooking(page);
+  server.reply = (r) => {
+    const done = { ...server.booking, ...waived };
+    server.booking = { ...done, status: 'CANCELLED', allowed_actions: [], due_at_clinic: peso(0) };
+    return r.fulfill(answer<Booking>(done));
+  };
+  await send(page);
+  await expect(page.locator('.outcome')).toHaveText('Reservation fee waived. The booking is now cancelled.');
+  await expect(page.locator('main')).not.toContainText('The visit is confirmed');
+});

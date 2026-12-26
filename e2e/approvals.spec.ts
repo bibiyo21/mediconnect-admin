@@ -598,3 +598,32 @@ test('a Refresh that finds nothing does not take the keyboard when a booking wai
   await expect(page.getByRole('region', { name: 'Waiting for your answer (1)' }).getByRole('listitem')).toHaveCount(1);
   await expect(status).toBeFocused();
 });
+
+/** The approval is saved and the patient cancels before the booking is read again (check-fees27 C-1). */
+test('approved and cancelled at the same moment: the notice says what the booking is now, not that it is confirmed', async ({ page }) => {
+  const server = await setup(page, { needs_rescheduling: true });
+  server.reply = (r) => {
+    const approved: Booking = { ...server.booking, status: 'CONFIRMED', confirm_by: undefined, allowed_actions: [] };
+    server.booking = { ...approved, status: 'CANCELLED', cancellation_reason: null };
+    return r.fulfill(answer<Booking>(approved));
+  };
+  await openBooking(page);
+  await approveButton(page).click();
+  await page.getByRole('button', { name: 'Approve booking' }).click();
+  await expect(page.locator('.outcome')).toHaveText('Booking approved. It is now cancelled.');
+  await expect(page.locator('.outcome')).toBeFocused();
+  await expect(page.locator('main')).not.toContainText(/now confirmed|still needs a new time/);
+});
+
+test('approved but the booking cannot be read again: the notice does not say it is confirmed', async ({ page }) => {
+  const server = await setup(page);
+  server.reply = async (r) => {
+    await page.route(DETAIL, (x) => x.fulfill(refuse(500, 'SERVER_ERROR')));
+    await r.fulfill(answer<Booking>({ ...server.booking, status: 'CONFIRMED', confirm_by: undefined, allowed_actions: [] }));
+  };
+  await openBooking(page);
+  await approveButton(page).click();
+  await page.getByRole('button', { name: 'Approve booking' }).click();
+  await expect(page.getByText('Something went wrong on our side')).toBeVisible();
+  await expect(page.locator('.outcome')).toHaveText('Booking approved.');
+});
