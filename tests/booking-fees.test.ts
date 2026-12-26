@@ -7,7 +7,7 @@ const money = (amount: number) => ({ amount, currency: 'PHP' });
 describe('who may be offered the waiver', () => {
   it('only where the server offers it', () => {
     // `waive_fee` is sent by the server and left out of the published list, so the list is passed as plain strings.
-    expect(canWaive({ allowed_actions: ['cancel', 'waive_fee'] as never })).toBe(true);
+    expect(canWaive({ allowed_actions: ['cancel', 'waive_fee'] })).toBe(true);
     expect(canWaive({ allowed_actions: ['cancel'] })).toBe(false);
   });
 

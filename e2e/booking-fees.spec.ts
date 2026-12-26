@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { APPOINTMENT_ID, appointment, axeViolations, expectNoHorizontalScroll, mockApi } from './helpers';
-import { type Data, type WithWaive } from '../tests/contract';
+import { type Data } from '../tests/contract';
 
 /**
  * Booking fees increment 17, first part: the staff waiver, paid bookings that wait for the clinic, and why a booking expired.
@@ -17,7 +17,7 @@ const answer = <T = never,>(data: NoInfer<T>, meta: object = {}) => body(200, { 
 const refuse = (status: number, code: string, reason?: string, current?: string, errors: Record<string, string[]> = {}) =>
   body(status, { success: false, message: 'x', code, ...(reason ? { reason_code: reason } : {}), errors: current ? { current_status: [current] } : errors, request_id: null });
 
-type Booking = WithWaive<Data<'/appointments/{id}'>>;
+type Booking = Data<'/appointments/{id}'>;
 const peso = (amount: number) => ({ amount, currency: 'PHP' });
 const base: Booking = {
   ...appointment, needs_rescheduling: false, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: null, allowed_actions: [],

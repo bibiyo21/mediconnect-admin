@@ -18,8 +18,7 @@ export const WAIVER_REASONS: Record<FeeWaiverReason, string> = {
   OTHER: 'Other',
 };
 
-/** The server sends `waive_fee`, which the published list of actions leaves out (backend ea3e885). */
-export const canWaive = (a: Pick<AppointmentDetail, 'allowed_actions'>): boolean => (a.allowed_actions as readonly string[]).includes('waive_fee');
+export const canWaive = (a: Pick<AppointmentDetail, 'allowed_actions'>): boolean => a.allowed_actions.includes('waive_fee');
 
 /**
  * A definite "no" to a waiver, in plain words; null when the answer is not known or the same request can simply be sent again.
