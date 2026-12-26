@@ -122,7 +122,13 @@ function Screen() {
       <PageHeader
         title="Clinic payments"
         description="What clinics recorded that patients paid at the desk, for self-pay visits and for HMO visits where coverage was not confirmed, and what self-pay visits still owe there. MediConnect never held this money."
-        actions={<Button variant="secondary" loading={list.loading && Boolean(list.data)} onClick={refresh}>Refresh</Button>}
+        actions={(
+          <div className="row-actions">
+            <Link href="/clinic-payments/desk-refunds" className="button-link">Desk refunds</Link>
+            <Link href="/clinic-payments/discounts" className="button-link">Discounts</Link>
+            <Button variant="secondary" loading={list.loading && Boolean(list.data)} onClick={refresh}>Refresh</Button>
+          </div>
+        )}
       />
 
       <div ref={outcomeBox} tabIndex={-1} className="outcome">
@@ -224,6 +230,7 @@ function Row({ row, view, linkVisit, onVoid, onOnly }: { row: ClinicPaymentRow; 
           <>
             <dt>Due at the clinic</dt><dd>{money(row.desk.amount_due)}</dd>
             <dt>Collected by the clinic</dt><dd>{money(row.desk.amount_collected)}</dd>
+            {row.desk.not_owed ? <><dt>No longer owed</dt><dd>{money(row.desk.not_owed)}</dd></> : null}
             <dt>Still to collect</dt><dd><strong>{money(row.desk.balance)}</strong></dd>
           </>
         ) : null}

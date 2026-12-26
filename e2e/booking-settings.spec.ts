@@ -384,14 +384,17 @@ test('each rule says what a manager would otherwise get wrong, only when it appl
   await setup(page);
   await open(page);
   await edit(page);
-  const kept = form(page).getByText('Only the reservation fee can be kept. A patient gets everything back if they cancel before the clinic has approved the booking, or while it needs a new time because the clinic or doctor changed their schedule.');
+  const kept = form(page).getByText('Only the reservation fee can be kept. Everything is returned while a request waits for your answer, or when your clinic changed the time.');
+  const missed = form(page).getByText('A missed visit still keeps the reservation fee.');
   const online = form(page).getByText('The reservation fee is always paid online. If patients can pay at the clinic, only the rest is paid there.');
   const hmo = form(page).getByText('HMO visits have no reservation fee.');
 
   // Not set at a location means the platform's deadline, so the fee can be kept.
   await expect(kept).toBeVisible();
+  await expect(missed).toHaveCount(0);
   await form(page).getByLabel('When the patient cancels').selectOption('FREE');
   await expect(kept).toHaveCount(0);
+  await expect(missed).toBeVisible();
   await form(page).getByLabel('When the patient cancels').selectOption('NON_REFUNDABLE');
   await expect(kept).toBeVisible();
 

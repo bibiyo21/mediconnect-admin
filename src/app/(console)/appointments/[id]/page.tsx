@@ -11,12 +11,13 @@ import { AnswerBy } from '@/components/WaitingBookings';
 import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, serverNow, unwrap, userMessage } from '@/lib/api';
 import { answerRefusal, EXPIRED_TEXT } from '@/lib/approvals';
 import { canWaive, expiryText, paidOnlineText, RETURNED_TEXT, WAIVER_REASONS, waivedText, waiverRefusal, type FeeWaiverReason } from '@/lib/booking-fees';
-import { addDays, afterAction, APPOINTMENT_STATUS, canComplete, cancelMoneyText, cancelRefusal, cannotCancel, completeRefusalText, manilaToday, noShowRefusalText, offersCancel, patientName, STAFF_CANCEL_REASONS, type ActionAfter, type AppointmentDetail, type AppointmentStatus, type StaffCancelReason } from '@/lib/appointments';
+import { addDays, afterAction, APPOINTMENT_STATUS, canComplete, cancelMoneyText, cancelRefusal, cannotCancel, completeRefusalText, manilaToday, noShowRefusalText, offersCancel, PATIENT_CANCEL_REASONS, patientName, STAFF_CANCEL_REASONS, type ActionAfter, type AppointmentDetail, type AppointmentStatus, type CancelReason } from '@/lib/appointments';
 import { formatMoney, outcomeUnknown, serverFailed } from '@/lib/refunds';
 import { useGuardedWrite } from '@/lib/useGuardedWrite';
+import { hasRole, useSession } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 
-type Action = { kind: 'approve' } | { kind: 'decline' } | { kind: 'waive'; reason: FeeWaiverReason | '' } | { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'cancel'; reason: StaffCancelReason | '' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
+type Action = { kind: 'approve' } | { kind: 'decline' } | { kind: 'waive'; reason: FeeWaiverReason | '' } | { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'cancel'; reason: CancelReason | '' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
 /** An action that was sent and got no usable answer. A retry must repeat it exactly. */
 type Pending = Action & { key: string };
 type Outcome = { tone: 'success' | 'info' | 'warning' | 'error'; text: string; twoStep?: boolean; after?: ActionAfter };
@@ -41,6 +42,7 @@ const NO_SHOW_ALL_BACK = 'All money the patient paid online is asked back.';
 /** One appointment: front desk check-in, no-show and cancel, and proposing or withdrawing a new time (D-22b; nothing moves without the patient). */
 export default function Appointment() {
   const { id } = useParams<{ id: string }>();
+  const { account } = useSession();
   const [open, setOpen] = useState<Action | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -169,7 +171,7 @@ export default function Appointment() {
           : attempt.kind === 'waive'
             ? await api.POST('/appointments/{id}/fee-waiver', { ...path, body: { reason_code: attempt.reason as FeeWaiverReason } })
           : attempt.kind === 'cancel'
-            ? await api.POST('/appointments/{id}/cancel', { ...path, body: { reason: attempt.reason as StaffCancelReason } })
+            ? await api.POST('/appointments/{id}/cancel', { ...path, body: { reason: attempt.reason as CancelReason } })
           : attempt.kind === 'propose'
         ? await api.POST('/appointments/{id}/reschedule-proposals', { ...path, body: { slot_id: attempt.slotId } })
         : attempt.kind === 'withdraw'
@@ -309,6 +311,9 @@ export default function Appointment() {
 
           <ClinicPaymentCard appointment={a} onChanged={reload} />
           <DeskPaymentCard appointment={a} write={deskWrite} loading={loading} onChanged={reload} />
+          {hasRole(account, 'CLINIC_MANAGER', 'CLINIC_STAFF') && somethingPaid(a) ? (
+            <p><Link href={`/appointments/${a.id}/acknowledgement`} className="button-link">Payment acknowledgement</Link></p>
+          ) : null}
 
           {proposal ? (
             <Card title="Proposed new time">
@@ -388,9 +393,9 @@ export default function Appointment() {
               <>
                 <div ref={reasonField}>
                   <SelectField label="Reason" value={open.reason} disabled={busy || Boolean(pending)} error={reasonError}
-                    onChange={(e) => { setReasonError(undefined); setError(null); setOpen({ kind: 'cancel', reason: e.target.value as StaffCancelReason | '' }); }}>
+                    onChange={(e) => { setReasonError(undefined); setError(null); setOpen({ kind: 'cancel', reason: e.target.value as CancelReason | '' }); }}>
                     <option value="">Choose a reason</option>
-                    {Object.entries(STAFF_CANCEL_REASONS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    {Object.entries(a.cancels_as_patient ? PATIENT_CANCEL_REASONS : STAFF_CANCEL_REASONS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </SelectField>
                 </div>
                 <p aria-live="polite">{cancelMoneyText(a, open.reason)}</p>
@@ -408,6 +413,13 @@ export default function Appointment() {
     </>
   );
 }
+
+/**
+ * Whether the visit may have a payment acknowledgement. An online payment whose amount this account is not shown counts:
+ * the page itself says when nothing was paid.
+ */
+const somethingPaid = (a: AppointmentDetail) => Boolean(a.clinic_payment || a.desk_payments?.length || a.discounted_at_clinic
+  || (a.paid_online !== undefined && (a.paid_online === null || a.paid_online.amount > 0)));
 
 const SPAN_DAYS = 14;
 

@@ -183,6 +183,11 @@ function ReportBody({ report }: { report: OperationalReport }) {
                 </table>
               </div>
             )}
+            {money.clinic_refunds?.map((row) => (
+              <p key={row.currency}>
+                Given back at the desk: <strong>{row.formatted}</strong>{money.clinic_payments.some((paid) => paid.currency === row.currency) ? '. Collected still includes it.' : ''}
+              </p>
+            ))}
           </Card>
 
           <Card title="Refunds by state">

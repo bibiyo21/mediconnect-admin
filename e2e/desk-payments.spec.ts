@@ -116,7 +116,7 @@ test('staff record a part-payment by keyboard; the rest and the record are the s
   await expect(card(page).getByRole('link')).toHaveCount(0); // no list page for staff
   expect(sent).toHaveLength(1);
   expect(sent[0].key).toBeTruthy();
-  expect(sent[0].body).toEqual({ amount_collected: 20_000, method: 'CARD', reference: LONG_SLIP });
+  expect(sent[0].body).toEqual({ amount_collected: 20_000, method: 'CARD', reference: LONG_SLIP, expected_balance: 50_000 });
   await clean(page);
 });
 
@@ -144,7 +144,7 @@ test('a lost answer: the visit is read first, nothing is called saved, and the r
   await expect(card(page)).not.toContainText('We got no answer');
   expect(sent).toHaveLength(2);
   expect(sent[1]).toEqual(sent[0]);
-  expect(sent[0].body).toEqual({ amount_collected: 30_000, method: 'BANK_TRANSFER' });
+  expect(sent[0].body).toEqual({ amount_collected: 30_000, method: 'BANK_TRANSFER', expected_balance: 30_000 });
 });
 
 test('the key survives a visit that cannot be read and a retry that never leaves', async ({ page }) => {
@@ -174,23 +174,27 @@ test('the key survives a visit that cannot be read and a retry that never leaves
   expect(sent[1]).toEqual(sent[0]);
 });
 
-test('somebody else recorded meanwhile: the second sees the new rest and sends a new request', async ({ page }) => {
+test('somebody else recorded meanwhile: nothing is saved or kept, the new rest is shown and a new request sent', async ({ page }) => {
   const server = await openVisit(page);
   const sent = await records(page, (r, n) => {
     if (n === 1) {
       server.set(partly);
-      return reply<null>(r, 422, null, { code: 'VALIDATION_ERROR', message: 'Validation failed', errors: { amount_collected: ['Record no more than is still due.'] } });
+      return reply<null>(r, 409, null, { code: 'CONFLICT', reason_code: 'balance_changed', message: 'What is still due at the clinic has changed.' });
     }
     return reply<Recorded>(r, 201, payment({ amount_collected: 30_000 }));
   });
   await record(page);
   const dialog = dialogOf(page);
-  await expect(dialog).toContainText('Record no more than is still due.');
-  await expect(dialog).toContainText('Still to collect: ₱300.00');
+  await expect(dialog).toContainText('Someone else recorded a payment or discount meanwhile. Nothing was saved. Still to collect is now ₱300.00.');
+  await expect(dialog.getByLabel('Amount collected')).toHaveValue('');
+  await expect(dialog.getByLabel('How it was paid')).toHaveValue('');
+  await clean(page);
   await dialog.getByLabel('Amount collected').fill('300');
+  await dialog.getByLabel('How it was paid').selectOption('CASH');
   await dialog.getByRole('button', { name: 'Record payment' }).click();
   await expect(card(page)).toContainText('Recorded ₱300.00.');
   expect(sent[1].key).not.toBe(sent[0].key);
+  expect(sent[1].body).toEqual({ amount_collected: 30_000, method: 'CASH', expected_balance: 30_000 });
 });
 
 for (const [status, reason, message, shown] of [
@@ -351,4 +355,15 @@ test('Finance sees method, slip number and self-pay, and voids a self-pay record
   await dialog.getByRole('button', { name: 'Void record' }).click();
   await expect(page.getByText('Voided the record for visit MC-TEST01. The clinic can record the payment again.')).toBeVisible();
   expect(voids).toEqual([{ reason: 'WRONG_AMOUNT' }]);
+});
+
+test('money given back that was never owed is named, only where the server says so', async ({ page }) => {
+  await openList(page, ['CLINIC_MANAGER'], (r, query) => reply<Row[]>(r, 200, query.get('view') === 'balance_due'
+    ? [owing, row({ appointment_id: 'other', reference_code: 'MC-TEST02', desk: { amount_due: 50_000, amount_collected: 15_000, not_owed: 5_000, balance: 30_000 } })] : []));
+  await show(page, 'balance_due');
+  await expect(visitCard(page)).not.toContainText('No longer owed');
+  const second = page.getByRole('region', { name: 'Visit MC-TEST02' });
+  await expect(second.locator('dt')).toHaveText(['Clinic', 'Doctor', 'Visit time', 'Fee at booking', 'Due at the clinic', 'Collected by the clinic', 'No longer owed', 'Still to collect']);
+  await expect(second.locator('dd').nth(6)).toHaveText('₱50.00');
+  await clean(page);
 });

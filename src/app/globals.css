@@ -157,3 +157,8 @@ details > summary { cursor: pointer; min-height: var(--size-touch-target); displ
 .settings-list li.assignment > span { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 599px) { .settings-list li.assignment { flex-direction: column; align-items: stretch; } .settings-list li.assignment .inline-form > * { flex: 1 1 100%; } }
 .plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+/* Printing (the payment acknowledgement): the paper only, without the console around it. */
+@media print {
+  .console__header, .no-print { display: none; }
+}

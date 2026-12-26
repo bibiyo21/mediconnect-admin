@@ -185,7 +185,9 @@ export const otherMoney = (rule: string | null): string => (rule === 'FREE'
   ? 'Everything is returned when the clinic or doctor cancels.'
   : 'Other money paid online is returned, and everything is returned when the clinic or doctor cancels.');
 /** When a rule that keeps the fee does not. */
-export const KEPT_EXCEPTIONS = 'Only the reservation fee can be kept. A patient gets everything back if they cancel before the clinic has approved the booking, or while it needs a new time because the clinic or doctor changed their schedule.';
+export const KEPT_EXCEPTIONS = 'Only the reservation fee can be kept. Everything is returned while a request waits for your answer, or when your clinic changed the time.';
+/** Said with the free rule, which would otherwise read as if nothing were ever kept (booking-fees-wording-4.md). */
+export const FREE_MISSED = 'A missed visit still keeps the reservation fee.';
 
 /** What the form says under the desk methods. Each scope is judged by its own choices: a service cannot see what its location chose. */
 export function deskRemark(isMode: boolean, d: Draft): string | null {

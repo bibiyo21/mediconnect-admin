@@ -65,6 +65,15 @@ export const STAFF_CANCEL_REASONS = {
 } as const;
 export type StaffCancelReason = keyof typeof STAFF_CANCEL_REASONS;
 
+/** The patient's own reasons, as the website words them: all the server takes where `cancels_as_patient` is true. */
+export const PATIENT_CANCEL_REASONS = {
+  SCHEDULE_CONFLICT: 'I have a schedule conflict',
+  NO_LONGER_NEEDED: 'I no longer need it',
+  BOOKED_BY_MISTAKE: 'I booked it by mistake',
+  OTHER: 'Other reason',
+} as const;
+export type CancelReason = StaffCancelReason | keyof typeof PATIENT_CANCEL_REASONS;
+
 /** A request that waits for the clinic is declined, not cancelled, so no cancel is offered beside it. */
 export const offersCancel = (a: Pick<AppointmentDetail, 'allowed_actions' | 'status'> | null | undefined): boolean =>
   Boolean(a?.allowed_actions.includes('cancel') && a.status !== 'PENDING_CONFIRMATION');
@@ -74,13 +83,13 @@ export const offersCancel = (a: Pick<AppointmentDetail, 'allowed_actions' | 'sta
  * paid at the clinic or its fee waived). No amount: the server shows none to a clinic.
  */
 export function cancelMoneyText(
-  a: Pick<AppointmentDetail, 'payer_type' | 'fee' | 'due_at_clinic' | 'paid_online' | 'reservation_fee_waived_by_clinic'>,
-  reason: StaffCancelReason | '',
+  a: Pick<AppointmentDetail, 'payer_type' | 'fee' | 'due_at_clinic' | 'paid_online' | 'reservation_fee_waived_by_clinic' | 'cancels_as_patient'>,
+  reason: CancelReason | '',
 ): string | null {
   // Only a booking that pays the reservation fee or everything online carries `paid_online` beside `due_at_clinic`.
   const atClinic = a.due_at_clinic !== undefined && a.paid_online === undefined;
   if (!reason || a.payer_type === 'HMO' || a.fee.amount === 0 || a.reservation_fee_waived_by_clinic || atClinic) return null;
-  return reason === 'PATIENT_REQUEST'
+  return reason === 'PATIENT_REQUEST' || a.cancels_as_patient
     ? 'This counts as a cancel by the patient. The reservation fee may be kept under the terms the patient accepted.'
     : 'If the patient paid online, a refund request goes to MediConnect Finance.';
 }

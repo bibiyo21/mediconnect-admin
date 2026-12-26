@@ -223,3 +223,18 @@ test('the refunds page heading names missed visits', async ({ page }) => {
   await page.goto('/refunds');
   await expect(page.getByText('Refunds for cancellations and missed visits, and money set aside for Finance, are returned only after you approve them. Oldest first.')).toBeVisible({ timeout: 60_000 });
 });
+
+test('a visit of the caller’s own: only the patient’s reasons, and the patient’s money sentence', async ({ page }) => {
+  const { sent } = await openVisit(page, { cancels_as_patient: true });
+  await opener(page).click();
+  const dialog = dialogOf(page);
+  await expect(dialog.getByLabel('Reason').getByRole('option')).toHaveText(['Choose a reason', 'I have a schedule conflict', 'I no longer need it', 'I booked it by mistake', 'Other reason']);
+  await dialog.getByLabel('Reason').selectOption('NO_LONGER_NEEDED');
+  await expect(dialog).toContainText(BY_PATIENT);
+  await expect(dialog).not.toContainText(ON_REASON);
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+  await dialog.getByRole('button', { name: 'Cancel visit' }).click();
+  await expect(page.getByText('The visit is cancelled.')).toBeVisible();
+  expect(sent[0].postDataJSON()).toEqual({ reason: 'NO_LONGER_NEEDED' });
+});
