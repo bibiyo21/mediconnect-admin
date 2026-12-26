@@ -6,6 +6,7 @@ import { RefundRequests, useRefundActions, type RefundActionsApi } from '@/compo
 import { useStepUp } from '@/components/StepUp';
 import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, ApiError, fieldError, formatDateTime, newIdempotencyKey, prepareWrites, StepUpCancelled, unwrap, userMessage } from '@/lib/api';
+import { waivedFeeText } from '@/lib/booking-fees';
 import {
   CANCELLED_BY, CANCEL_REASONS, ELIGIBILITY, STATUS,
   formatMoney, formatReported, hasNoUsableAmount, isSetAside, outcomeUnknown, refundName, serverFailed, refundWhy, reviewOf, statusOf, whyNotDecidable, type Refund, type RefundStatus,
@@ -227,7 +228,7 @@ function Refunds() {
                   <strong>{formatMoney(open.refund.amount)}</strong> of {formatMoney(open.refund.captured_amount)} paid{open.refund.refund_percent === null ? '' : `, ${open.refund.refund_percent}% rate`} ({ref(open.refund)}).{' '}
                   {open.decision === 'approve'
                     ? 'Approving sends it to the payment provider. It is refunded only when the provider confirms.'
-                    : 'Rejecting is final. No money is returned for this cancellation.'}
+                    : `Rejecting is final. No money is returned for this ${open.refund.reason_code === 'PATIENT_NO_SHOW' ? 'missed visit' : 'cancellation'}.`}
                 </>
               )}
             </p>
@@ -328,6 +329,7 @@ function RefundCard({ refund, pending, onDecide, actions }: { refund: Refund; pe
             <dt>Amount paid</dt><dd>{formatMoney(refund.captured_amount)}</dd>
           </>
         )}
+        {refund.fee_waiver ? <><dt>Reservation fee waived</dt><dd>{waivedFeeText(refund.fee_waiver)}</dd></> : null}
         {refund.provider_reported ? <><dt>Amount the provider reported</dt><dd>{formatReported(refund.provider_reported)}</dd></> : null}
         {refund.outside_books ? <><dt>Not in MediConnect&apos;s books</dt><dd>{formatReported(refund.outside_books)}</dd></> : null}
         {refund.handled_outside_at ? <><dt>Handled outside MediConnect, recorded</dt><dd>{formatDateTime(refund.handled_outside_at)} (Manila)</dd></> : null}

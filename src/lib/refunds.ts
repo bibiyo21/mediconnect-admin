@@ -119,6 +119,7 @@ export function scanProblem(status: string | null): string | null {
 export const REFUND_REASONS: Record<Refund['reason_code'], string> = {
   PATIENT_CANCELLATION: 'Patient cancellation',
   DOCTOR_CANCELLATION: 'Doctor or clinic cancellation',
+  PATIENT_NO_SHOW: 'Missed visit',
   LATE_PAYMENT_SLOT_LOST: 'Payment came too late to confirm the booking',
   CAPTURE_ON_CANCELLED_BOOKING: 'Payment taken for a cancelled booking',
   PAYMENT_CANCELLED_BY_PAYER: 'Money arrived for a payment the payer had cancelled',
@@ -148,7 +149,7 @@ export function whyNotDecidable(refund: Refund): string {
     }
     return 'The payment provider reported no usable amount, so there is no sum to return. It cannot be approved or rejected. Check the payment with the payment provider; two Finance people can then close it.';
   }
-  return isSetAside(refund) || refund.reason_code === 'PATIENT_CANCELLATION' || refund.reason_code === 'DOCTOR_CANCELLATION'
+  return isSetAside(refund) || refund.reason_code === 'PATIENT_CANCELLATION' || refund.reason_code === 'DOCTOR_CANCELLATION' || refund.reason_code === 'PATIENT_NO_SHOW'
     ? 'Someone else must decide this refund: you are connected to the cancellation, the appointment or the money.'
     : 'This refund is handled manually and cannot be decided here.';
 }

@@ -619,6 +619,41 @@ test('a location without a cancellation rule says the standard deadline applies;
   await scan(page);
 });
 
+test('each cancellation rule says what the server does, on the form and once saved', async ({ page }) => {
+  await setup(page);
+  await open(page);
+  const other = 'Other money paid online is returned, and everything is returned when the clinic or doctor cancels.';
+  // A location that left the rule unset has the deadline; a service that left it follows the location, so nothing is claimed.
+  await expect(scope(page).getByText(other)).toBeVisible();
+  await expect(scope(page, SERVICE).getByText(other)).toHaveCount(0);
+
+  await edit(page);
+  const rule = form(page).getByLabel('When the patient cancels');
+  const effects = {
+    FREE: 'Nothing is kept if the patient cancels.',
+    NON_REFUNDABLE: 'The reservation fee is kept whenever the patient cancels.',
+  };
+  for (const [value, effect] of Object.entries(effects)) {
+    await rule.selectOption(value);
+    await expect(form(page).getByText(`${effect} ${other}`)).toBeVisible();
+  }
+  await page.setViewportSize({ width: 320, height: 720 });
+  await scan(page);
+  await save(page);
+  await expect(scope(page).getByText(`${effects.NON_REFUNDABLE} ${other}`)).toBeVisible();
+  await expect(scope(page).getByText('Only the reservation fee can be kept.', { exact: false })).toBeVisible();
+});
+
+test('a saved deadline rule says the fee is kept after the deadline', async ({ page }) => {
+  await setup(page, [saved({ cancellation_rule: 'DEADLINE', free_cancellation_hours: 24 }, 1)]);
+  await open(page);
+  const line = 'The reservation fee is kept after the deadline. Other money paid online is returned, and everything is returned when the clinic or doctor cancels.';
+  await expect(scope(page).getByText(line)).toBeVisible();
+  await edit(page);
+  await expect(form(page).getByText(line)).toBeVisible();
+  await scan(page);
+});
+
 test('a service with its own desk methods says when they count', async ({ page }) => {
   const own = policy({ scope_type: 'SERVICE_MODE', scope_id: 'mode1', version: 1, effective_from: '2026-12-20T02:00:00+00:00' }, { desk_methods: ['CASH'] });
   await setup(page, [saved({ pay_at_clinic: false }, 1), own]);

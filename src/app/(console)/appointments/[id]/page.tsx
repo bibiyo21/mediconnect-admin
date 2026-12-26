@@ -32,6 +32,9 @@ const COPY: Record<Action['kind'], { noun: string; title: string; confirm: strin
   complete: { noun: 'completion', title: 'Mark this visit completed?', confirm: 'Mark visit completed', done: 'Visit marked completed.' },
 };
 
+/** The terms decide and the server opens the request (booking fees increment 10); a booking without terms gets none. */
+const NO_SHOW_MONEY = 'If the terms the patient accepted return money for a missed visit, a refund request goes to MediConnect Finance.';
+
 /** One appointment: front desk check-in and no-show, and proposing or withdrawing a new time (D-22b; nothing moves without the patient). */
 export default function Appointment() {
   const { id } = useParams<{ id: string }>();
@@ -342,8 +345,8 @@ export default function Appointment() {
               {open.kind === 'propose' ? <>From {when(a.starts_at)} to <strong>{when(open.startsAt)}</strong>. Nothing moves unless the patient or guardian accepts. The new time is held for up to 24 hours, less if it is soon.</> : null}
               {open.kind === 'withdraw' ? <>The proposed time <strong>{when(open.startsAt)}</strong> is released. The appointment stays at {when(a.starts_at)}.</> : null}
               {open.kind === 'check_in' ? <>{patientName(a)} has arrived for <strong>{when(a.starts_at)}</strong>. This cannot be undone here.</> : null}
-              {open.kind === 'no_show' && a.status === 'CHECKED_IN' ? <>{patientName(a)} was checked in for <strong>{when(a.starts_at)}</strong> but left before being seen. The time is released, and any refund follows the no-show rules of the booking. This cannot be undone here.</> : null}
-              {open.kind === 'no_show' && a.status !== 'CHECKED_IN' ? <>{patientName(a)} did not attend <strong>{when(a.starts_at)}</strong>. The time is released, and any refund follows the no-show rules of the booking. This cannot be undone here.</> : null}
+              {open.kind === 'no_show' && a.status === 'CHECKED_IN' ? <>{patientName(a)} was checked in for <strong>{when(a.starts_at)}</strong> but left before being seen. The time is released. {NO_SHOW_MONEY} This cannot be undone here.</> : null}
+              {open.kind === 'no_show' && a.status !== 'CHECKED_IN' ? <>{patientName(a)} did not attend <strong>{when(a.starts_at)}</strong>. The time is released. {NO_SHOW_MONEY} This cannot be undone here.</> : null}
               {open.kind === 'complete' ? <>{patientName(a)} was seen for <strong>{when(a.starts_at)}</strong>. This cannot be undone.</> : null}
               {(open.kind === 'check_in' || open.kind === 'no_show') && proposal ? <> The open reschedule proposal for <strong>{when(proposal.starts_at)}</strong> is closed too.</> : null}
             </p>

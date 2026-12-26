@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedGroups, deskRemark, describeSetting, draftFrom, editedGroup, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, startsLater, type Settings } from '@/lib/booking-settings';
+import { changedGroups, deskRemark, describeSetting, draftFrom, editedGroup, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, startsLater, ruleEffect, type Settings } from '@/lib/booking-settings';
 
 /** Clinic booking settings: what is typed, what is sent and what is shown. Synthetic data only. */
 const scope = { type: 'CLINIC_LOCATION', id: 'loc1' } as const;
@@ -206,5 +206,14 @@ describe('a follow-up reduction with no period', () => {
   it('is said to have no end date', () => {
     expect(describeSetting('followup', rule, false)).toMatch(/with the same doctor, with no end date$/);
     expect(describeSetting('followup', { ...rule, followup_window_days: 30 }, false)).toMatch(/within 30 days$/);
+  });
+});
+
+describe('what the server does under each cancellation rule (booking fees increment 10)', () => {
+  it('says it per rule, and nothing for an unset or unknown one', () => {
+    expect(ruleEffect('FREE')).toBe('Nothing is kept if the patient cancels.');
+    expect(ruleEffect('DEADLINE')).toBe('The reservation fee is kept after the deadline.');
+    expect(ruleEffect('NON_REFUNDABLE')).toBe('The reservation fee is kept whenever the patient cancels.');
+    expect(ruleEffect(null)).toBeUndefined();
   });
 });

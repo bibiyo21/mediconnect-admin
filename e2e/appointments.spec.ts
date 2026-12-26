@@ -287,6 +287,7 @@ for (const c of [
   });
 }
 
+const NO_SHOW_MONEY = 'If the terms the patient accepted return money for a missed visit, a refund request goes to MediConnect Finance.';
 const DESK_URL = /\/appointments\/[^/]+\/(check-in|no-show)$/;
 const DETAIL_URL = /\/api\/v1\/appointments\/(?!awaiting-answer)[^/]+$/;
 const detailWith = (status: Detail['status'], allowed_actions: Detail['allowed_actions']) => ok<Detail>({ ...booked, status, allowed_actions });
@@ -304,6 +305,7 @@ test('check in, then no-show after confirming', async ({ page }) => {
   await expect(dialog).toContainText('Testa Patient was checked in');
   await expect(dialog).toContainText('left before being seen');
   await expect(dialog).not.toContainText('did not attend');
+  await expect(dialog).toContainText(`The time is released. ${NO_SHOW_MONEY} This cannot be undone here.`);
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
   await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -316,6 +318,19 @@ test('check in, then no-show after confirming', async ({ page }) => {
   expect(sent.map((r) => r.url().split('/').pop())).toEqual(['check-in', 'no-show']);
   expect(sent[0].headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
   expect(sent[1].headers()['idempotency-key']).not.toBe(sent[0].headers()['idempotency-key']);
+});
+
+test('the no-show question of a patient who never checked in says the same about money', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_STAFF'] });
+  await page.route(DETAIL_URL, (r) => r.fulfill(detailWith('CONFIRMED', ['no_show'])));
+  await page.goto(`/appointments/${APPOINTMENT_ID}`);
+  await page.getByRole('button', { name: 'Mark as no-show' }).click({ timeout: 60_000 });
+  const dialog = page.getByRole('dialog', { name: 'Mark as no-show?' });
+  await expect(dialog).toContainText('did not attend');
+  await expect(dialog).toContainText(`The time is released. ${NO_SHOW_MONEY} This cannot be undone here.`);
+  expect(await axeViolations(page)).toEqual([]);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expectNoHorizontalScroll(page);
 });
 
 test('no front desk buttons unless the API offers them', async ({ page }) => {

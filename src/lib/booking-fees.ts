@@ -6,7 +6,7 @@ import { ApiError } from '@mediconnect/api-client';
 import type { components } from '@mediconnect/api-client';
 import { APPOINTMENT_STATUS, type Appointment, type AppointmentDetail, type AppointmentStatus } from './appointments';
 import type { Refusal } from './approvals';
-import { formatMoney } from './refunds';
+import { formatMoney, type Refund } from './refunds';
 
 export type FeeWaiverReason = components['schemas']['FeeWaiverReason'];
 
@@ -17,6 +17,13 @@ export const WAIVER_REASONS: Record<FeeWaiverReason, string> = {
   GOODWILL: 'Goodwill',
   OTHER: 'Other',
 };
+
+/** On a refund: how much was waived and by whom, so Finance sees why the amount paid is not the visit's fee. */
+export function waivedFeeText({ source, reason_code, amount_waived }: NonNullable<Refund['fee_waiver']>): string {
+  // FOLLOW_UP is the rule's own code and needs no second wording; a manager picks one of the others.
+  const by = source === 'POLICY' ? 'By the clinic’s follow-up rule' : `By a clinic manager${reason_code === 'FOLLOW_UP' ? '' : `: ${WAIVER_REASONS[reason_code]}`}`;
+  return `${formatMoney(amount_waived)}. ${by}`;
+}
 
 export const canWaive = (a: Pick<AppointmentDetail, 'allowed_actions'>): boolean => a.allowed_actions.includes('waive_fee');
 

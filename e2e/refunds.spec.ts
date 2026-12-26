@@ -195,6 +195,31 @@ test('an unanswered decision is dropped once a list shows the refund decided', a
   await expect(warning).toHaveCount(0);
 });
 
+test('a missed visit is named, and a waived reservation fee explains the amounts', async ({ page }) => {
+  await mockApi(page, { roles: ['FINANCE_OFFICER'] });
+  const amount_waived = { amount: 20_000, currency: 'PHP' };
+  const rows: Refund[] = [
+    { ...refunds[0], reason_code: 'PATIENT_NO_SHOW', cancellation: null, fee_waiver: { source: 'STAFF', reason_code: 'ONLINE_PAYMENT_NOT_POSSIBLE', amount_waived } },
+    { ...refunds[1], reason_code: 'PATIENT_NO_SHOW', refund_percent: null, cancellation: null, fee_waiver: { source: 'POLICY', reason_code: 'FOLLOW_UP', amount_waived } },
+  ];
+  await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => r.fulfill(answer<Refunds>(rows, { page: 1, per_page: 25, total: 2, last_page: 1 })));
+  await page.goto('/refunds');
+  const card = page.getByRole('region', { name: '₱500.00 refund (0fd001)' });
+  await expect(card).toContainText('Why a refundMissed visit', { timeout: 60_000 });
+  await expect(card).toContainText('Reservation fee waived₱200.00. By a clinic manager: The patient cannot pay online');
+  const other = page.getByRole('region', { name: '₱250.50 refund (0fd002)' });
+  await expect(other).toContainText('Reservation fee waived₱200.00. By the clinic’s follow-up rule');
+  await expect(other).toContainText('Someone else must decide this refund');
+  expect(await axeViolations(page)).toEqual([]);
+  await expectNoHorizontalScroll(page);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expectNoHorizontalScroll(page);
+
+  await page.getByRole('button', { name: 'Reject ₱500.00 refund (0fd001)' }).click();
+  await expect(page.getByRole('dialog')).toContainText('No money is returned for this missed visit.');
+  await expect(page.getByRole('dialog')).not.toContainText('cancellation');
+});
+
 test('a direct visit without the permission shows why and offers no actions', async ({ page }) => {
   await mockApi(page, { roles: ['ADMIN'] });
   await page.route(/\/api\/v1\/admin\/refunds(\?.*)?$/, (r) => r.fulfill(error(403, 'FORBIDDEN')));

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatReported, hasNoUsableAmount, isSetAside, statusOf, PROOF_MAX_BYTES, refundName, refundWhy, scanProblem, whyNotDecidable, ACTION_REFUSALS, REFUND_REASONS, STATUS, reviewOf, type Refund } from '../src/lib/refunds';
+import { waivedFeeText } from '../src/lib/booking-fees';
 import { outsideAmount } from '../src/lib/reports';
 import { type Part } from './contract';
 
@@ -134,5 +135,19 @@ describe('review 6P-11 n-5: "settle the rest" for someone connected to the money
 describe('the refund reason of a booking the clinic never approved', () => {
   it('does not claim the clinic declined: it may have gone unanswered or been cancelled while waiting', () => {
     expect(REFUND_REASONS.BOOKING_NOT_APPROVED).toBe('Booking ended before the clinic approved it');
+  });
+});
+
+describe('a missed visit and a waived fee (booking fees increment 10)', () => {
+  const amount_waived = { amount: 20_000, currency: 'PHP' };
+
+  it('names the reason and says why it cannot be decided, without calling it handled by hand', () => {
+    expect(refundWhy(refund({ reason_code: 'PATIENT_NO_SHOW' }))).toBe('Missed visit');
+    expect(whyNotDecidable(refund({ reason_code: 'PATIENT_NO_SHOW' }))).toContain('Someone else must');
+  });
+
+  it('says what was waived and by whom', () => {
+    expect(waivedFeeText({ source: 'POLICY', reason_code: 'FOLLOW_UP', amount_waived })).toBe('₱200.00. By the clinic’s follow-up rule');
+    expect(waivedFeeText({ source: 'STAFF', reason_code: 'GOODWILL', amount_waived })).toBe('₱200.00. By a clinic manager: Goodwill');
   });
 });

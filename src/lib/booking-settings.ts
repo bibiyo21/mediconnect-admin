@@ -173,6 +173,18 @@ export const NO_SHOW = 'If the patient does not come, the reservation fee is kep
 /** For a location only: a service that leaves the rule unset follows its location, not the platform. The hours are not fixed yet (D-22). */
 export const STANDARD_DEADLINE = 'If not set, the standard deadline applies: the reservation fee is returned until a deadline before the visit, and kept after that.';
 
+/** What the server does with a patient's cancel under each rule (booking fees increment 10). */
+const RULE_EFFECTS: Record<string, string> = {
+  FREE: 'Nothing is kept if the patient cancels.',
+  DEADLINE: 'The reservation fee is kept after the deadline.',
+  NON_REFUNDABLE: 'The reservation fee is kept whenever the patient cancels.',
+};
+export const ruleEffect = (rule: string | null): string | undefined => RULE_EFFECTS[rule ?? ''];
+/** True under every rule, so said with each. */
+export const OTHER_MONEY = 'Other money paid online is returned, and everything is returned when the clinic or doctor cancels.';
+/** When a rule that keeps the fee does not. */
+export const KEPT_EXCEPTIONS = 'Only the reservation fee can be kept. A patient gets everything back if they cancel before the clinic has approved the booking, or while it needs a new time because the clinic or doctor changed their schedule.';
+
 /** What the form says under the desk methods. Each scope is judged by its own choices: a service cannot see what its location chose. */
 export function deskRemark(isMode: boolean, d: Draft): string | null {
   if (d.payAtClinic === 'false') return 'Not used where patients pay online.';

@@ -8,7 +8,7 @@ import { WriteForm, useHmoWrite } from '@/components/hmo';
 import { Badge, Button, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, formatDateTime, serverNow, unwrap, userMessage } from '@/lib/api';
 import {
-  changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, NO_SETTINGS, NO_SHOW, rebaseDraft, STANDARD_DEADLINE,
+  changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, KEPT_EXCEPTIONS, NO_SETTINGS, NO_SHOW, OTHER_MONEY, rebaseDraft, ruleEffect, STANDARD_DEADLINE,
   startsLater, toRequest, type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings,
 } from '@/lib/booking-settings';
 import { saveRefusal } from '@/lib/booking-example';
@@ -152,7 +152,7 @@ function Summary({ settings, isMode }: { settings: Settings; isMode: boolean }) 
     <dl className="details">
       {GROUP_KEYS.map((g) => (
         <Row key={g} group={g} value={describeSetting(g, settings, isMode)}>
-          {g === 'cancellation' ? <CancellationRemarks standard={!isMode && settings.cancellation_rule === null} /> : null}
+          {g === 'cancellation' ? <CancellationRemarks rule={settings.cancellation_rule} standard={!isMode && settings.cancellation_rule === null} /> : null}
         </Row>
       ))}
     </dl>
@@ -161,10 +161,12 @@ function Summary({ settings, isMode }: { settings: Settings; isMode: boolean }) 
 
 const Row = ({ group, value, children }: { group: Group; value: string; children?: ReactNode }) => <><dt>{groupLabel(group)}</dt><dd>{value}{children}</dd></>;
 
-/** What a rule's name does not say. `standard` is a location that leaves the rule unset. */
-const CancellationRemarks = ({ standard }: { standard: boolean }) => (
+/** What a rule's name does not say. `standard` is a location that leaves the rule unset; a service that does follows its location. */
+const CancellationRemarks = ({ rule, standard }: { rule: string | null; standard: boolean }) => (
   <>
     {standard ? <p className="muted small">{STANDARD_DEADLINE}</p> : null}
+    {ruleEffect(rule) || standard ? <p className="muted small">{ruleEffect(rule)} {OTHER_MONEY}</p> : null}
+    {standard || rule === 'NON_REFUNDABLE' || rule === 'DEADLINE' ? <p className="muted small">{KEPT_EXCEPTIONS}</p> : null}
     <p className="muted small">{NO_SHOW}</p>
   </>
 );
@@ -439,12 +441,8 @@ function Fields({ draft, set, isMode, saved, error }: {
         <option value="NON_REFUNDABLE">The reservation fee is not returned</option>
         {saved.cancellation_rule === 'DEADLINE' ? <option value="DEADLINE">{describeSetting('cancellation', saved, isMode)}</option> : null}
       </SelectField>
-      {standard ? <p className="muted small">{STANDARD_DEADLINE}</p> : null}
-      {standard || draft.cancel === 'NON_REFUNDABLE' || draft.cancel === 'DEADLINE' ? (
-        <p className="muted small">Only the reservation fee can be kept. A patient gets everything back if they cancel before the clinic has approved the booking, or while it needs a new time because the clinic or doctor changed their schedule.</p>
-      ) : null}
       {saved.cancellation_rule === 'DEADLINE' ? <p className="muted small">The number of hours cannot be changed here. If you save another rule, you cannot choose the deadline again here.</p> : null}
-      <p className="muted small">{NO_SHOW}</p>
+      <CancellationRemarks rule={draft.cancel || null} standard={standard} />
       <div className="grid-2">
         <SelectField label="Reservation fee" value={draft.feeType} onChange={(e) => set({ feeType: e.target.value })} error={error('feeType')}>
           {unset}
