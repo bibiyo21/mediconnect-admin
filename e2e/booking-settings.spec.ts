@@ -584,7 +584,7 @@ test('a clinic without a manager role gets no link', async ({ page }) => {
 });
 
 const STANDARD_DEADLINE = 'If not set, the standard deadline applies: the reservation fee is returned until a deadline before the visit, and kept after that.';
-const NO_SHOW = 'If the patient does not come, the reservation fee is kept, whichever rule is chosen here.';
+const NO_SHOW = 'If the patient does not come, the reservation fee is kept, whichever rule is chosen here. MediConnect’s own rules can return part of it. Nothing is kept if the visit needed a new time because the clinic or doctor changed their schedule.';
 const SERVICE = 'Dr. Ana Reyes · Consultation';
 
 test('a location without a cancellation rule says the standard deadline applies; a service that inherits does not; the no-show rule is always said', async ({ page }) => {
@@ -633,10 +633,11 @@ test('each cancellation rule says what the server does, on the form and once sav
     FREE: 'Nothing is kept if the patient cancels.',
     NON_REFUNDABLE: 'The reservation fee is kept whenever the patient cancels.',
   };
-  for (const [value, effect] of Object.entries(effects)) {
-    await rule.selectOption(value);
-    await expect(form(page).getByText(`${effect} ${other}`)).toBeVisible();
-  }
+  await rule.selectOption('FREE');
+  await expect(form(page).getByText(`${effects.FREE} Everything is returned when the clinic or doctor cancels.`)).toBeVisible();
+  await expect(form(page).getByText('Other money paid online')).toHaveCount(0);
+  await rule.selectOption('NON_REFUNDABLE');
+  await expect(form(page).getByText(`${effects.NON_REFUNDABLE} ${other}`)).toBeVisible();
   await page.setViewportSize({ width: 320, height: 720 });
   await scan(page);
   await save(page);

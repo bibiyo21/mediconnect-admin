@@ -8,7 +8,7 @@ import { WriteForm, useHmoWrite } from '@/components/hmo';
 import { Badge, Button, Notice, PageHeader, Pagination, Results, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, ApiError, formatDateTime, serverNow, unwrap, userMessage } from '@/lib/api';
 import {
-  changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, KEPT_EXCEPTIONS, NO_SETTINGS, NO_SHOW, OTHER_MONEY, rebaseDraft, ruleEffect, STANDARD_DEADLINE,
+  changedGroups, DESK_METHODS, deskRemark, describeSetting, draftFrom, editedGroup, GROUP_KEYS, groupLabel, groupsOf, isExtraCharge, KEPT_EXCEPTIONS, NO_SETTINGS, NO_SHOW, otherMoney, rebaseDraft, ruleEffect, STANDARD_DEADLINE,
   startsLater, toRequest, type Draft, type DraftErrors, type Group, type Policy, type PolicyRequest, type PolicyVersion, type Scope, type Settings,
 } from '@/lib/booking-settings';
 import { saveRefusal } from '@/lib/booking-example';
@@ -165,7 +165,7 @@ const Row = ({ group, value, children }: { group: Group; value: string; children
 const CancellationRemarks = ({ rule, standard }: { rule: string | null; standard: boolean }) => (
   <>
     {standard ? <p className="muted small">{STANDARD_DEADLINE}</p> : null}
-    {ruleEffect(rule) || standard ? <p className="muted small">{ruleEffect(rule)} {OTHER_MONEY}</p> : null}
+    {ruleEffect(rule) || standard ? <p className="muted small">{ruleEffect(rule)} {otherMoney(rule)}</p> : null}
     {standard || rule === 'NON_REFUNDABLE' || rule === 'DEADLINE' ? <p className="muted small">{KEPT_EXCEPTIONS}</p> : null}
     <p className="muted small">{NO_SHOW}</p>
   </>

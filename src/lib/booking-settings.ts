@@ -168,7 +168,7 @@ export const isExtraCharge = (s: Settings) => s.reservation_fee_deductible === f
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Said with "When the patient cancels": the fee is kept from a patient who does not come, under every rule (design section 6). */
-export const NO_SHOW = 'If the patient does not come, the reservation fee is kept, whichever rule is chosen here.';
+export const NO_SHOW = 'If the patient does not come, the reservation fee is kept, whichever rule is chosen here. MediConnect’s own rules can return part of it. Nothing is kept if the visit needed a new time because the clinic or doctor changed their schedule.';
 
 /** For a location only: a service that leaves the rule unset follows its location, not the platform. The hours are not fixed yet (D-22). */
 export const STANDARD_DEADLINE = 'If not set, the standard deadline applies: the reservation fee is returned until a deadline before the visit, and kept after that.';
@@ -180,8 +180,10 @@ const RULE_EFFECTS: Record<string, string> = {
   NON_REFUNDABLE: 'The reservation fee is kept whenever the patient cancels.',
 };
 export const ruleEffect = (rule: string | null): string | undefined => RULE_EFFECTS[rule ?? ''];
-/** True under every rule, so said with each. */
-export const OTHER_MONEY = 'Other money paid online is returned, and everything is returned when the clinic or doctor cancels.';
+/** Said with each rule. The free rule keeps nothing, so there is no "other" money under it. */
+export const otherMoney = (rule: string | null): string => (rule === 'FREE'
+  ? 'Everything is returned when the clinic or doctor cancels.'
+  : 'Other money paid online is returned, and everything is returned when the clinic or doctor cancels.');
 /** When a rule that keeps the fee does not. */
 export const KEPT_EXCEPTIONS = 'Only the reservation fee can be kept. A patient gets everything back if they cancel before the clinic has approved the booking, or while it needs a new time because the clinic or doctor changed their schedule.';
 

@@ -172,7 +172,7 @@ function Refunds() {
 
   return (
     <>
-      <PageHeader title="Refunds" description="Cancellation refunds and money set aside for Finance are returned only after you approve them. Oldest first." />
+      <PageHeader title="Refunds" description="Refunds for cancellations and missed visits, and money set aside for Finance, are returned only after you approve them. Oldest first." />
 
       <div ref={outcomeBox} tabIndex={-1} className="outcome">
         {outcome ? <Notice tone={outcome.tone}>{outcome.text}</Notice> : null}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedGroups, deskRemark, describeSetting, draftFrom, editedGroup, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, startsLater, ruleEffect, type Settings } from '@/lib/booking-settings';
+import { changedGroups, deskRemark, describeSetting, draftFrom, editedGroup, NO_SETTINGS, parsePercent, percentText, rebaseDraft, toRequest, startsLater, ruleEffect, otherMoney, NO_SHOW, type Settings } from '@/lib/booking-settings';
 
 /** Clinic booking settings: what is typed, what is sent and what is shown. Synthetic data only. */
 const scope = { type: 'CLINIC_LOCATION', id: 'loc1' } as const;
@@ -215,5 +215,9 @@ describe('what the server does under each cancellation rule (booking fees increm
     expect(ruleEffect('DEADLINE')).toBe('The reservation fee is kept after the deadline.');
     expect(ruleEffect('NON_REFUNDABLE')).toBe('The reservation fee is kept whenever the patient cancels.');
     expect(ruleEffect(null)).toBeUndefined();
+    expect(otherMoney('FREE')).toBe('Everything is returned when the clinic or doctor cancels.');
+    expect(otherMoney('DEADLINE')).toBe('Other money paid online is returned, and everything is returned when the clinic or doctor cancels.');
+    expect(otherMoney(null)).toBe(otherMoney('NON_REFUNDABLE'));
+    expect(NO_SHOW).toBe('If the patient does not come, the reservation fee is kept, whichever rule is chosen here. MediConnect’s own rules can return part of it. Nothing is kept if the visit needed a new time because the clinic or doctor changed their schedule.');
   });
 });

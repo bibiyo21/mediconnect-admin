@@ -149,7 +149,9 @@ export function whyNotDecidable(refund: Refund): string {
     }
     return 'The payment provider reported no usable amount, so there is no sum to return. It cannot be approved or rejected. Check the payment with the payment provider; two Finance people can then close it.';
   }
-  return isSetAside(refund) || refund.reason_code === 'PATIENT_CANCELLATION' || refund.reason_code === 'DOCTOR_CANCELLATION' || refund.reason_code === 'PATIENT_NO_SHOW'
+  // A missed visit has no cancellation to be connected to.
+  if (refund.reason_code === 'PATIENT_NO_SHOW' && !isSetAside(refund)) return 'Someone else must decide this refund: you are connected to the visit or the money.';
+  return isSetAside(refund) || refund.reason_code === 'PATIENT_CANCELLATION' || refund.reason_code === 'DOCTOR_CANCELLATION'
     ? 'Someone else must decide this refund: you are connected to the cancellation, the appointment or the money.'
     : 'This refund is handled manually and cannot be decided here.';
 }

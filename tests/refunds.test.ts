@@ -143,7 +143,7 @@ describe('a missed visit and a waived fee (booking fees increment 10)', () => {
 
   it('names the reason and says why it cannot be decided, without calling it handled by hand', () => {
     expect(refundWhy(refund({ reason_code: 'PATIENT_NO_SHOW' }))).toBe('Missed visit');
-    expect(whyNotDecidable(refund({ reason_code: 'PATIENT_NO_SHOW' }))).toContain('Someone else must');
+    expect(whyNotDecidable(refund({ reason_code: 'PATIENT_NO_SHOW' }))).toBe('Someone else must decide this refund: you are connected to the visit or the money.');
   });
 
   it('says what was waived and by whom', () => {

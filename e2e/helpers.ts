@@ -337,8 +337,7 @@ export async function mockApi(page: Page, { session = 'signedIn', stepUpFirst = 
   let status: Detail['status'] = appointment.status;
   const detail = (): Detail => ({
     ...appointment, status, history: [], doctor_service_mode_id: 'mode1', reschedule_proposal: proposal, coverage: null, clinic_payment: null,
-    // cancel is offered by the API but is not part of this screen.
-    allowed_actions: ['cancel', ...(status === 'CONFIRMED' ? (['check_in', 'no_show'] as const) : status === 'CHECKED_IN' ? (['no_show'] as const) : []),
+    allowed_actions: [...(status === 'NO_SHOW' ? [] : ['cancel' as const]), ...(status === 'CONFIRMED' ? (['check_in', 'no_show'] as const) : status === 'CHECKED_IN' ? (['no_show'] as const) : []),
       ...(status === 'NO_SHOW' ? [] : [proposal ? ('withdraw_reschedule' as const) : ('propose_reschedule' as const)])],
   });
   await page.route(/\/api\/v1\/appointments\/[^/]+\/(check-in|no-show)$/, (r) => {

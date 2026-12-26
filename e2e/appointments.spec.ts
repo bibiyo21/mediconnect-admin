@@ -85,11 +85,10 @@ test('list: paging, empty and error states', async ({ page }) => {
   await expect(page.getByText('First Page')).toBeVisible();
 });
 
-test('propose then withdraw; only same-mode times, no cancel action', async ({ page }) => {
+test('propose then withdraw; only same-mode times', async ({ page }) => {
   await openDetail(page);
   const sent = writes(page);
   await expect(page.getByRole('radio')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: /cancel appointment/i })).toHaveCount(0);
   const dialog = await review(page);
   await expect(dialog).toContainText('Nothing moves unless the patient or guardian accepts');
   expect(await axeViolations(page)).toEqual([]);
@@ -305,7 +304,8 @@ test('check in, then no-show after confirming', async ({ page }) => {
   await expect(dialog).toContainText('Testa Patient was checked in');
   await expect(dialog).toContainText('left before being seen');
   await expect(dialog).not.toContainText('did not attend');
-  await expect(dialog).toContainText(`The time is released. ${NO_SHOW_MONEY} This cannot be undone here.`);
+  // The fixture visit needs a new time because of the clinic.
+  await expect(dialog).toContainText('The time is released. All money the patient paid online is asked back. This cannot be undone here.');
   expect(await axeViolations(page)).toEqual([]);
   await expectNoHorizontalScroll(page);
   await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -322,7 +322,7 @@ test('check in, then no-show after confirming', async ({ page }) => {
 
 test('the no-show question of a patient who never checked in says the same about money', async ({ page }) => {
   await mockApi(page, { roles: ['CLINIC_STAFF'] });
-  await page.route(DETAIL_URL, (r) => r.fulfill(detailWith('CONFIRMED', ['no_show'])));
+  await page.route(DETAIL_URL, (r) => r.fulfill(ok<Detail>({ ...booked, status: 'CONFIRMED', needs_rescheduling: false, allowed_actions: ['no_show'] })));
   await page.goto(`/appointments/${APPOINTMENT_ID}`);
   await page.getByRole('button', { name: 'Mark as no-show' }).click({ timeout: 60_000 });
   const dialog = page.getByRole('dialog', { name: 'Mark as no-show?' });

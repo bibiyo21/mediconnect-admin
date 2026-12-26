@@ -11,12 +11,12 @@ import { AnswerBy } from '@/components/WaitingBookings';
 import { api, ApiError, formatDateTime, newIdempotencyKey, prepareWrites, serverNow, unwrap, userMessage } from '@/lib/api';
 import { answerRefusal, EXPIRED_TEXT } from '@/lib/approvals';
 import { canWaive, expiryText, paidOnlineText, RETURNED_TEXT, WAIVER_REASONS, waivedText, waiverRefusal, type FeeWaiverReason } from '@/lib/booking-fees';
-import { addDays, afterAction, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, noShowRefusalText, patientName, type ActionAfter, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
+import { addDays, afterAction, APPOINTMENT_STATUS, canComplete, cancelMoneyText, cancelRefusal, cannotCancel, completeRefusalText, manilaToday, noShowRefusalText, offersCancel, patientName, STAFF_CANCEL_REASONS, type ActionAfter, type AppointmentDetail, type AppointmentStatus, type StaffCancelReason } from '@/lib/appointments';
 import { formatMoney, outcomeUnknown, serverFailed } from '@/lib/refunds';
 import { useGuardedWrite } from '@/lib/useGuardedWrite';
 import { useLoad } from '@/lib/useLoad';
 
-type Action = { kind: 'approve' } | { kind: 'decline' } | { kind: 'waive'; reason: FeeWaiverReason | '' } | { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
+type Action = { kind: 'approve' } | { kind: 'decline' } | { kind: 'waive'; reason: FeeWaiverReason | '' } | { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'cancel'; reason: StaffCancelReason | '' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
 /** An action that was sent and got no usable answer. A retry must repeat it exactly. */
 type Pending = Action & { key: string };
 type Outcome = { tone: 'success' | 'info' | 'warning' | 'error'; text: string; twoStep?: boolean; after?: ActionAfter };
@@ -28,14 +28,17 @@ const COPY: Record<Action['kind'], { noun: string; title: string; confirm: strin
   propose: { noun: 'proposal', title: 'Propose this time?', confirm: 'Send proposal', done: 'Proposal sent.' },
   withdraw: { noun: 'withdrawal', title: 'Withdraw this proposal?', confirm: 'Withdraw proposal', done: 'Proposal withdrawn.' },
   check_in: { noun: 'check-in', title: 'Check in this patient?', confirm: 'Check in', done: 'Patient checked in.' },
+  cancel: { noun: 'cancellation', title: 'Cancel this visit?', confirm: 'Cancel visit', done: 'The visit is cancelled.' },
   no_show: { noun: 'no-show', title: 'Mark as no-show?', confirm: 'Mark as no-show', done: 'Marked as no-show.' },
   complete: { noun: 'completion', title: 'Mark this visit completed?', confirm: 'Mark visit completed', done: 'Visit marked completed.' },
 };
 
 /** The terms decide and the server opens the request (booking fees increment 10); a booking without terms gets none. */
 const NO_SHOW_MONEY = 'If the terms the patient accepted return money for a missed visit, a refund request goes to MediConnect Finance.';
+/** A missed visit the clinic had to move keeps nothing (D-22a). */
+const NO_SHOW_ALL_BACK = 'All money the patient paid online is asked back.';
 
-/** One appointment: front desk check-in and no-show, and proposing or withdrawing a new time (D-22b; nothing moves without the patient). */
+/** One appointment: front desk check-in, no-show and cancel, and proposing or withdrawing a new time (D-22b; nothing moves without the patient). */
 export default function Appointment() {
   const { id } = useParams<{ id: string }>();
   const [open, setOpen] = useState<Action | null>(null);
@@ -49,8 +52,8 @@ export default function Appointment() {
   const outcomeBox = useRef<HTMLDivElement>(null);
   const waiting = useWaiting();
   const [reasonError, setReasonError] = useState<string>();
-  /** A waiver the server was too busy for: the same key again, so it cannot be done twice. */
-  const busyWaiver = useRef<{ reason: FeeWaiverReason | ''; key: string } | null>(null);
+  /** A cancel that failed, or a waiver the server was too busy for: the same request again has the same key, so it cannot be done twice. */
+  const keptKey = useRef<{ of: string; key: string } | null>(null);
   const reasonField = useRef<HTMLDivElement>(null);
   // Held by the page, not the card: an unanswered record keeps its key while the visit cannot be read (the card is then not shown).
   const deskWrite = useGuardedWrite();
@@ -74,6 +77,12 @@ export default function Appointment() {
         setOutcome(a.reservation_fee_waived_by_clinic
           ? { tone: 'success', text: 'Checked: the reservation fee of this booking is waived.' }
           : { tone: 'info', text: `Checked: the fee was not waived. This booking is now ${APPOINTMENT_STATUS[a.status].label.toLowerCase()}.` });
+        return null;
+      }
+      if (p.kind === 'cancel' && cannotCancel(a.status)) {
+        setOutcome(a.status === 'CANCELLED'
+          ? { tone: 'success', text: 'Checked: this visit is now cancelled.' }
+          : { tone: 'info', text: `Checked: this visit was not cancelled. It is now ${APPOINTMENT_STATUS[a.status].label.toLowerCase()}.` });
         return null;
       }
       const proposal = a.reschedule_proposal;
@@ -127,7 +136,7 @@ export default function Appointment() {
 
   /** Settled one way or another: close, say what happened and read the appointment again. */
   const finish = (result: Outcome) => {
-    busyWaiver.current = null;
+    keptKey.current = null;
     setPending(null);
     setOpen(null);
     setOutcome(result);
@@ -138,11 +147,12 @@ export default function Appointment() {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!open || busyRef.current) return;
-    if (open.kind === 'waive' && !pending && !open.reason) return setReasonError('Choose a reason.');
+    if ((open.kind === 'waive' || open.kind === 'cancel') && !pending && !open.reason) return setReasonError('Choose a reason.');
     setReasonError(undefined);
     busyRef.current = true;
     const earlier = pending;
-    const same = open.kind === 'waive' && busyWaiver.current?.reason === open.reason ? busyWaiver.current.key : null;
+    const request = open.kind === 'waive' || open.kind === 'cancel' ? `${id}:${open.kind}:${open.reason}` : null;
+    const same = request && keptKey.current?.of === request ? keptKey.current.key : null;
     const attempt: Pending = earlier ?? { ...open, key: same ?? newIdempotencyKey() };
     const header = { 'Idempotency-Key': attempt.key };
     let sent = false;
@@ -158,6 +168,8 @@ export default function Appointment() {
           ? await api.POST('/appointments/{id}/decline', path)
           : attempt.kind === 'waive'
             ? await api.POST('/appointments/{id}/fee-waiver', { ...path, body: { reason_code: attempt.reason as FeeWaiverReason } })
+          : attempt.kind === 'cancel'
+            ? await api.POST('/appointments/{id}/cancel', { ...path, body: { reason: attempt.reason as StaffCancelReason } })
           : attempt.kind === 'propose'
         ? await api.POST('/appointments/{id}/reschedule-proposals', { ...path, body: { slot_id: attempt.slotId } })
         : attempt.kind === 'withdraw'
@@ -180,13 +192,16 @@ export default function Appointment() {
       const unproven = attempt.kind === 'no_show' ? noShowRefusalText(e) : null;
       const answering = attempt.kind === 'approve' || attempt.kind === 'decline' ? attempt.kind : null;
       const answered = answering && data ? answerRefusal(e, { startsAt: data.starts_at, now: serverNow(), retried: Boolean(earlier) })
-        : attempt.kind === 'waive' ? waiverRefusal(e, Boolean(earlier)) : null;
-      const invalidReason = attempt.kind === 'waive' && e instanceof ApiError ? e.errors.reason_code?.[0] : undefined;
-      if (attempt.kind === 'waive' && code === 'CONCURRENT_MODIFICATION') busyWaiver.current = { reason: attempt.reason, key: attempt.key };
+        : attempt.kind === 'waive' ? waiverRefusal(e, Boolean(earlier))
+          : attempt.kind === 'cancel' ? cancelRefusal(e, Boolean(earlier)) : null;
+      const invalidReason = (attempt.kind === 'waive' || attempt.kind === 'cancel') && e instanceof ApiError
+        ? e.errors[attempt.kind === 'waive' ? 'reason_code' : 'reason']?.[0] : undefined;
+      if (request && (attempt.kind === 'cancel' || code === 'CONCURRENT_MODIFICATION')) keptKey.current = { of: request, key: attempt.key };
       if (code === 'IDEMPOTENCY_AUTHORITY_CHANGED' || (earlier && status === 403)) {
         finish({ tone: 'warning', text: 'Your access changed. Your earlier request may have gone through. Check this appointment before doing anything else.' });
       } else if (answered) {
-        finish(answered);
+        const unsaid = attempt.kind === 'cancel' && code === 'INVALID_STATE_TRANSITION' && e instanceof ApiError && e.reasonCode !== 'patient_cancel_closed';
+        finish(unsaid && data ? { ...answered, after: { kind: 'cancel', before: data, retried: Boolean(earlier) } } : answered);
       } else if (unproven) {
         finish({ tone: 'warning', text: unproven });
       } else if (changed) {
@@ -205,10 +220,10 @@ export default function Appointment() {
       } else {
         if (sent && outcomeUnknown(e)) setPending(attempt);
         setError(e);
-        // The booking is read again before an approval, decline or waiver can be sent a second time.
-        if ((answering || attempt.kind === 'waive') && sent && outcomeUnknown(e)) {
+        // The booking is read again before an approval, decline, waiver or cancel can be sent a second time.
+        if ((answering || attempt.kind === 'waive' || attempt.kind === 'cancel') && sent && outcomeUnknown(e)) {
           setOpen(null);
-          setOutcome({ tone: 'warning', text: 'We got no answer from the server. Check the booking below before doing anything else.' });
+          setOutcome({ tone: 'warning', text: `We got no answer from the server. Check the ${attempt.kind === 'cancel' ? 'visit' : 'booking'} below before doing anything else.` });
           readAgain();
         }
       }
@@ -307,11 +322,12 @@ export default function Appointment() {
             </Card>
           ) : null}
 
-          {!pending && (can('check_in') || can('no_show') || canComplete(a)) ? (
+          {!pending && (can('check_in') || can('no_show') || canComplete(a) || offersCancel(a)) ? (
             <div className="row-actions">
               {canComplete(a) ? <Button disabled={loading} onClick={() => start({ kind: 'complete', expectedStatus: a.status })}>Mark visit completed</Button> : null}
               {can('check_in') ? <Button disabled={loading} onClick={() => start({ kind: 'check_in' })}>Check in</Button> : null}
               {can('no_show') ? <Button variant="danger" disabled={loading} onClick={() => start({ kind: 'no_show' })}>Mark as no-show</Button> : null}
+              {offersCancel(a) ? <Button variant="danger" disabled={loading} onClick={() => start({ kind: 'cancel', reason: '' })}>Cancel visit</Button> : null}
             </div>
           ) : null}
 
@@ -345,10 +361,11 @@ export default function Appointment() {
               {open.kind === 'propose' ? <>From {when(a.starts_at)} to <strong>{when(open.startsAt)}</strong>. Nothing moves unless the patient or guardian accepts. The new time is held for up to 24 hours, less if it is soon.</> : null}
               {open.kind === 'withdraw' ? <>The proposed time <strong>{when(open.startsAt)}</strong> is released. The appointment stays at {when(a.starts_at)}.</> : null}
               {open.kind === 'check_in' ? <>{patientName(a)} has arrived for <strong>{when(a.starts_at)}</strong>. This cannot be undone here.</> : null}
-              {open.kind === 'no_show' && a.status === 'CHECKED_IN' ? <>{patientName(a)} was checked in for <strong>{when(a.starts_at)}</strong> but left before being seen. The time is released. {NO_SHOW_MONEY} This cannot be undone here.</> : null}
-              {open.kind === 'no_show' && a.status !== 'CHECKED_IN' ? <>{patientName(a)} did not attend <strong>{when(a.starts_at)}</strong>. The time is released. {NO_SHOW_MONEY} This cannot be undone here.</> : null}
+              {open.kind === 'no_show' && a.status === 'CHECKED_IN' ? <>{patientName(a)} was checked in for <strong>{when(a.starts_at)}</strong> but left before being seen. The time is released. {a.needs_rescheduling ? NO_SHOW_ALL_BACK : NO_SHOW_MONEY} This cannot be undone here.</> : null}
+              {open.kind === 'no_show' && a.status !== 'CHECKED_IN' ? <>{patientName(a)} did not attend <strong>{when(a.starts_at)}</strong>. The time is released. {a.needs_rescheduling ? NO_SHOW_ALL_BACK : NO_SHOW_MONEY} This cannot be undone here.</> : null}
               {open.kind === 'complete' ? <>{patientName(a)} was seen for <strong>{when(a.starts_at)}</strong>. This cannot be undone.</> : null}
-              {(open.kind === 'check_in' || open.kind === 'no_show') && proposal ? <> The open reschedule proposal for <strong>{when(proposal.starts_at)}</strong> is closed too.</> : null}
+              {open.kind === 'cancel' ? <>The visit of {patientName(a)} on <strong>{when(a.starts_at)}</strong> is cancelled and the time is released. The patient is told. This cannot be undone.{can('propose_reschedule') ? ' To keep the visit, propose a new time instead.' : ''}</> : null}
+              {(open.kind === 'check_in' || open.kind === 'no_show' || open.kind === 'cancel') && proposal ? <> The open reschedule proposal for <strong>{when(proposal.starts_at)}</strong> is closed too.</> : null}
             </p>
             {open.kind === 'waive' ? (
               <>
@@ -367,11 +384,23 @@ export default function Appointment() {
                 </div>
               </>
             ) : null}
+            {open.kind === 'cancel' ? (
+              <>
+                <div ref={reasonField}>
+                  <SelectField label="Reason" value={open.reason} disabled={busy || Boolean(pending)} error={reasonError}
+                    onChange={(e) => { setReasonError(undefined); setError(null); setOpen({ kind: 'cancel', reason: e.target.value as StaffCancelReason | '' }); }}>
+                    <option value="">Choose a reason</option>
+                    {Object.entries(STAFF_CANCEL_REASONS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </SelectField>
+                </div>
+                <p aria-live="polite">{cancelMoneyText(a, open.reason)}</p>
+              </>
+            ) : null}
             {pending ? <Notice tone="warning">We do not know if your request went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}
             {error && !(pending && serverFailed(error)) ? <Notice tone="error">{error instanceof ApiError && error.code === 'CONCURRENT_MODIFICATION' ? 'Another change is in progress. Please try again.' : userMessage(error)}</Notice> : null}
             <div className="dialog__actions">
-              <Button type="button" variant="secondary" disabled={busy} onClick={() => { setOpen(null); if (pending) readAgain(); }}>{pending ? 'Close and check' : 'Cancel'}</Button>
-              <Button type="submit" variant={open.kind === 'no_show' || open.kind === 'decline' ? 'danger' : undefined} loading={busy}>{pending ? 'Try again' : COPY[open.kind].confirm}</Button>
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => { setOpen(null); if (pending) readAgain(); }}>{pending ? 'Close and check' : open.kind === 'cancel' ? 'Keep visit' : 'Cancel'}</Button>
+              <Button type="submit" variant={open.kind === 'no_show' || open.kind === 'decline' || open.kind === 'cancel' ? 'danger' : undefined} loading={busy}>{pending ? 'Try again' : COPY[open.kind].confirm}</Button>
             </div>
           </form>
         ) : null}

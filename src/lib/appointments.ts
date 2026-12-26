@@ -56,12 +56,72 @@ export function noShowRefusalText(error: unknown): string | null {
     : null;
 }
 
+/** The reasons the clinic may give (docs/decisions/booking-fees-wording-4.md). A doctor who is also clinic staff is refused the third. */
+export const STAFF_CANCEL_REASONS = {
+  DOCTOR_UNAVAILABLE: 'The doctor is not available',
+  CLINIC_CLOSED: 'The clinic is closed',
+  PATIENT_REQUEST: 'The patient asked to cancel',
+  OTHER: 'Other reason',
+} as const;
+export type StaffCancelReason = keyof typeof STAFF_CANCEL_REASONS;
+
+/** A request that waits for the clinic is declined, not cancelled, so no cancel is offered beside it. */
+export const offersCancel = (a: Pick<AppointmentDetail, 'allowed_actions' | 'status'> | null | undefined): boolean =>
+  Boolean(a?.allowed_actions.includes('cancel') && a.status !== 'PENDING_CONFIRMATION');
+
+/**
+ * What the question says about money; null before a reason is chosen and on a visit nothing was to be paid online for (HMO, free,
+ * paid at the clinic or its fee waived). No amount: the server shows none to a clinic.
+ */
+export function cancelMoneyText(
+  a: Pick<AppointmentDetail, 'payer_type' | 'fee' | 'due_at_clinic' | 'paid_online' | 'reservation_fee_waived_by_clinic'>,
+  reason: StaffCancelReason | '',
+): string | null {
+  // Only a booking that pays the reservation fee or everything online carries `paid_online` beside `due_at_clinic`.
+  const atClinic = a.due_at_clinic !== undefined && a.paid_online === undefined;
+  if (!reason || a.payer_type === 'HMO' || a.fee.amount === 0 || a.reservation_fee_waived_by_clinic || atClinic) return null;
+  return reason === 'PATIENT_REQUEST'
+    ? 'This counts as a cancel by the patient. The reservation fee may be kept under the terms the patient accepted.'
+    : 'If the patient paid online, a refund request goes to MediConnect Finance.';
+}
+
+/** `retried`: an earlier try got no answer, so a refusal may be caused by that try. */
+const unchanged = (retried: boolean) => (retried ? 'Your earlier request may be what changed it.' : 'Your request changed nothing.');
+
+/** A definite "no" to a cancel, in plain words; null when the answer is not known or the same request can simply be sent again. */
+export function cancelRefusal(error: unknown, retried: boolean): { tone: 'warning'; text: string; twoStep?: boolean } | null {
+  if (!(error instanceof ApiError)) return null;
+  const refusal = (why: string) => ({ tone: 'warning' as const, text: `${why} ${unchanged(retried)}` });
+  if (error.code === 'MFA_REQUIRED') return { ...refusal('Set up two-step sign-in before you cancel a visit.'), twoStep: true };
+  // The server gives no code that tells these apart.
+  if (error.status === 403) return refusal('Your account cannot cancel this visit. Staff cannot cancel, as the clinic, their own visit, one they booked, or one for someone they act for.');
+  if (error.status === 404) return refusal('This visit cannot be cancelled from your account.');
+  if (error.status !== 409 || error.code !== 'INVALID_STATE_TRANSITION') return null;
+  return refusal(error.reasonCode === 'patient_cancel_closed'
+    ? 'This visit has already started, or the patient is checked in, so you cannot cancel it from your account.'
+    : 'This visit can no longer be cancelled: it is already cancelled, or it has started.');
+}
+
+/** The statuses the server no longer lets anyone cancel. */
+export const cannotCancel = (status: AppointmentStatus) => ['IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'EXPIRED', 'NO_SHOW'].includes(status);
+
 /** An action whose notice can name what the booking is, and the booking as the page had it when it was sent. */
-export type ActionAfter = { kind: 'approve' | 'waive' | 'propose' | 'withdraw'; before: AppointmentDetail };
+export type ActionAfter =
+  | { kind: 'approve' | 'waive' | 'propose' | 'withdraw'; before: AppointmentDetail }
+  /** A cancel the server refused: only the status read afterwards says why. */
+  | { kind: 'cancel'; before: AppointmentDetail; retried: boolean };
 
 /** The notice once the booking has been read again (check-fees27 C-1): the usual sentence only if that read agrees with it. */
-export function afterAction({ kind, before }: ActionAfter, done: string, now: AppointmentDetail): { tone: 'success' | 'info'; text: string } {
+export function afterAction(after: ActionAfter, done: string, now: AppointmentDetail): { tone: 'success' | 'info' | 'warning'; text: string } {
+  const { kind, before } = after;
   const label = APPOINTMENT_STATUS[now.status].label.toLowerCase();
+  if (after.kind === 'cancel') {
+    if (!cannotCancel(now.status)) return { tone: 'warning', text: done };
+    const why = now.status === 'CANCELLED' ? 'This visit is already cancelled.'
+      : now.status === 'IN_PROGRESS' ? 'This visit has already started, so it cannot be cancelled.'
+        : `This visit is now ${label}, so it cannot be cancelled.`;
+    return { tone: 'warning', text: `${why} ${unchanged(after.retried)}` };
+  }
   const confirms = kind === 'approve' || kind === 'waive';
   if (confirms ? now.status !== 'CONFIRMED' : now.status !== before.status) {
     return { tone: 'info', text: `${done} ${kind === 'approve' ? 'It' : 'The booking'} is now ${label}.` };
@@ -72,6 +132,6 @@ export function afterAction({ kind, before }: ActionAfter, done: string, now: Ap
     waive: 'The visit is confirmed.',
     propose: 'The appointment has not moved; it moves only if the patient or guardian accepts.',
     withdraw: 'The appointment stays at its current time.',
-  }[kind];
+  }[kind as Exclude<ActionAfter['kind'], 'cancel'>];
   return { tone: 'success', text: `${done} ${rest}` };
 }
