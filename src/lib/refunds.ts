@@ -130,7 +130,7 @@ export const REFUND_REASONS: Record<Refund['reason_code'], string> = {
 
 const SET_ASIDE_REASONS: Record<NonNullable<Refund['system_note']>, string> = {
   AMOUNT_MISMATCH: 'Wrong amount received',
-  DUPLICATE_PAYMENT: 'Second charge for one booking',
+  DUPLICATE_PAYMENT: 'Charge that was not due (a second one, or after a waiver)',
 };
 
 /** Money set aside for Finance (D-10d): it can only be returned in full, never dismissed. */

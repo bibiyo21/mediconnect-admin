@@ -252,7 +252,7 @@ test('Refunds is in the navigation only for roles that may approve', async ({ pa
   await expect(page.getByRole('link', { name: 'Refunds' })).toBeVisible();
 });
 
-// Money set aside for Finance (D-10d): a wrong amount or a second charge.
+// Money set aside for Finance (D-10d): a wrong amount or a charge that was not due.
 const peso = (amount: number) => ({ amount, currency: 'PHP' });
 type Refund = Schema<'RefundResource'>;
 type Refunds = Data<'/admin/refunds'>;
@@ -295,7 +295,7 @@ test('set-aside money shows received and expected apart, and a zero entry says w
   await openSetAside(page);
   const wrong = page.getByRole('region', { name: '₱450.00 refund (0fd001)' });
   for (const text of ['Wrong amount received', 'Amount received₱450.00', 'Amount expected₱500.00']) await expect(wrong).toContainText(text);
-  await expect(page.getByRole('region', { name: '₱500.00 refund (0fd004)' })).toContainText('Second charge for one booking');
+  await expect(page.getByRole('region', { name: '₱500.00 refund (0fd004)' })).toContainText('Charge that was not due (a second one, or after a waiver)');
   const zero = page.getByRole('region', { name: 'Refund with no usable amount (0fd005)' });
   await expect(zero).toContainText('No usable amount reported');
   await expect(zero).toContainText('It cannot be approved or rejected');

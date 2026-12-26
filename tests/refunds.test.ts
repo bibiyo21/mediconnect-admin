@@ -9,7 +9,7 @@ const refund = (extra: Partial<Refund> = {}) =>
 describe('money set aside for Finance', () => {
   it('words why it was set aside, and a cancelled payment has a label', () => {
     expect(refundWhy(refund({ system_note: 'AMOUNT_MISMATCH' }))).toBe('Wrong amount received');
-    expect(refundWhy(refund({ system_note: 'DUPLICATE_PAYMENT' }))).toBe('Second charge for one booking');
+    expect(refundWhy(refund({ system_note: 'DUPLICATE_PAYMENT' }))).toBe('Charge that was not due (a second one, or after a waiver)');
     expect(refundWhy(refund())).toBe('Service issue');
     expect(REFUND_REASONS.PAYMENT_CANCELLED_BY_PAYER).toContain('had cancelled');
   });
