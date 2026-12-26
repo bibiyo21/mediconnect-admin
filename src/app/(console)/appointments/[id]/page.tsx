@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ClinicPaymentCard } from '@/components/ClinicPayment';
+import { DeskPaymentCard } from '@/components/DeskPayment';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { useNow, useWaiting } from '@/components/waiting';
 import { AnswerBy } from '@/components/WaitingBookings';
@@ -12,6 +13,7 @@ import { answerRefusal, EXPIRED_TEXT } from '@/lib/approvals';
 import { canWaive, expiryText, paidOnlineText, RETURNED_TEXT, WAIVER_REASONS, waivedText, waiverRefusal, type FeeWaiverReason } from '@/lib/booking-fees';
 import { addDays, afterAction, APPOINTMENT_STATUS, canComplete, completeRefusalText, manilaToday, noShowRefusalText, patientName, type ActionAfter, type AppointmentDetail, type AppointmentStatus } from '@/lib/appointments';
 import { formatMoney, outcomeUnknown, serverFailed } from '@/lib/refunds';
+import { useGuardedWrite } from '@/lib/useGuardedWrite';
 import { useLoad } from '@/lib/useLoad';
 
 type Action = { kind: 'approve' } | { kind: 'decline' } | { kind: 'waive'; reason: FeeWaiverReason | '' } | { kind: 'propose'; slotId: string; startsAt: string } | { kind: 'withdraw'; proposalId: string; startsAt: string } | { kind: 'check_in' } | { kind: 'no_show' } | { kind: 'complete'; expectedStatus: AppointmentStatus };
@@ -47,6 +49,8 @@ export default function Appointment() {
   /** A waiver the server was too busy for: the same key again, so it cannot be done twice. */
   const busyWaiver = useRef<{ reason: FeeWaiverReason | ''; key: string } | null>(null);
   const reasonField = useRef<HTMLDivElement>(null);
+  // Held by the page, not the card: an unanswered record keeps its key while the visit cannot be read (the card is then not shown).
+  const deskWrite = useGuardedWrite();
   useEffect(() => {
     if (reasonError) reasonField.current?.querySelector('select')?.focus();
   }, [reasonError]);
@@ -286,6 +290,7 @@ export default function Appointment() {
           </Card>
 
           <ClinicPaymentCard appointment={a} onChanged={reload} />
+          <DeskPaymentCard appointment={a} write={deskWrite} loading={loading} onChanged={reload} />
 
           {proposal ? (
             <Card title="Proposed new time">

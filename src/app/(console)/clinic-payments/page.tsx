@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button, Card, Notice, PageHeader, Pagination, SelectField, StateMessage, TextField, Results } from '@/components/ui';
 import { api, ApiError, formatDateTime, unwrap, userMessage } from '@/lib/api';
 import {
-  clinicPaymentMessage, MISSING_GROUPS, SHORTFALL_REASONS, VIEWS, VIEW_ROLES, VOID_REASONS, VOID_ROLES,
+  clinicPaymentMessage, MISSING_GROUPS, PAYMENT_METHODS, SHORTFALL_REASONS, VIEWS, VIEW_ROLES, VOID_REASONS, VOID_ROLES,
   type ClinicBalance, type ClinicPayment, type ClinicPaymentRow, type View, type VoidReason,
 } from '@/lib/clinic-payments';
 import { formatMoney } from '@/lib/refunds';
@@ -97,7 +97,7 @@ function Screen() {
     setError(null);
     const result = await run(`void:${payment.id}`, { reason: chosen }, async (key, body) =>
       unwrap(await api.POST('/admin/clinic-payments/{id}/void', { params: { path: { id: payment.id }, header: { 'Idempotency-Key': key } }, body })) as ClinicPayment);
-    if (result.ok) return settle({ tone: 'success', text: `Voided the record for visit ${voiding.reference_code}. Its commission is reversed, and the clinic can record the visit again.` });
+    if (result.ok) return settle({ tone: 'success', text: `Voided the record for visit ${voiding.reference_code}. ${payment.kind === 'SELF_PAY' ? 'The clinic can record the payment again.' : 'Its commission is reversed, and the clinic can record the visit again.'}` });
     if (result.skipped) return;
     const e = result.error;
     if (e instanceof ApiError && (e.status === 403 || e.status === 404 || e.status === 409) && e.code !== 'IDEMPOTENCY_IN_PROGRESS') {
@@ -121,7 +121,7 @@ function Screen() {
     <>
       <PageHeader
         title="Clinic payments"
-        description="What clinics recorded that patients paid at the desk on HMO visits where coverage was not confirmed. MediConnect never held this money."
+        description="What clinics recorded that patients paid at the desk, for self-pay visits and for HMO visits where coverage was not confirmed, and what self-pay visits still owe there. MediConnect never held this money."
         actions={<Button variant="secondary" loading={list.loading && Boolean(list.data)} onClick={refresh}>Refresh</Button>}
       />
 
@@ -130,7 +130,7 @@ function Screen() {
       </div>
 
       <Card title="Commission owed by clinics">
-        <p className="muted">Charged on recorded payments and not collected. It is owed to MediConnect and is not money received.</p>
+        <p className="muted">Charged on recorded payments for HMO visits and not collected. It is owed to MediConnect and is not money received.</p>
         {(balances.loading && !balances.data) || pastEnd ? <StateMessage state="loading" message="Loading balances" /> : null}
         {balances.error ? <StateMessage state="error" message={userMessage(balances.error)} onRetry={balances.reload} /> : null}
         <Results stale={balances.stale}>
@@ -180,7 +180,9 @@ function Screen() {
             <h2 id="void-title">Void this record?</h2>
             <p>
               <strong>{formatMoney({ amount: voiding.payment.amount_collected, currency: voiding.payment.currency })}</strong> for visit {voiding.reference_code} at {voiding.clinic.name}.
-              The record is kept as voided, its commission is reversed, and the clinic can record the visit again. No money moves.
+              {voiding.payment.kind === 'SELF_PAY'
+                ? ' The record is kept as voided, and the clinic can record the payment again. No money moves.'
+                : ' The record is kept as voided, its commission is reversed, and the clinic can record the visit again. No money moves.'}
             </p>
             {unknown ? <Notice tone="warning">We do not know if your request went through. Trying again sends the same request, so it cannot be done twice.</Notice> : null}
             {error ? <Notice tone="error">{clinicPaymentMessage(error)}</Notice> : null}
@@ -203,18 +205,34 @@ function Screen() {
 function Row({ row, view, linkVisit, onVoid, onOnly }: { row: ClinicPaymentRow; view: View; linkVisit: boolean; onVoid?: () => void; onOnly?: () => void }) {
   const { payment, currency } = row;
   const money = (amount: number) => formatMoney({ amount, currency });
+  // No commission is charged on a self-pay record, so none is named.
+  const selfPay = payment?.kind === 'SELF_PAY' || Boolean(row.desk);
   return (
     <Card title={`Visit ${row.reference_code}`}>
-      {row.missing_group ? <div className="badges"><Badge tone="warning">{MISSING_GROUPS[row.missing_group]}</Badge></div> : null}
+      {row.missing_group || selfPay ? (
+        <div className="badges">
+          {selfPay ? <Badge>Self-pay</Badge> : null}
+          {row.missing_group ? <Badge tone="warning">{MISSING_GROUPS[row.missing_group]}</Badge> : null}
+        </div>
+      ) : null}
       <dl className="details">
         <dt>Clinic</dt><dd>{row.clinic.name}, {row.location.name}</dd>
         <dt>Doctor</dt><dd>{row.doctor.display_name}</dd>
         <dt>Visit time</dt><dd>{formatDateTime(row.starts_at, row.timezone)} ({row.timezone})</dd>
         <dt>Fee at booking</dt><dd>{money(row.fee_amount)}</dd>
+        {row.desk ? (
+          <>
+            <dt>Due at the clinic</dt><dd>{money(row.desk.amount_due)}</dd>
+            <dt>Collected by the clinic</dt><dd>{money(row.desk.amount_collected)}</dd>
+            <dt>Still to collect</dt><dd><strong>{money(row.desk.balance)}</strong></dd>
+          </>
+        ) : null}
         {payment ? (
           <>
             <dt>Collected by the clinic</dt><dd><strong>{money(payment.amount_collected)}</strong>{payment.shortfall_reason ? ` (${SHORTFALL_REASONS[payment.shortfall_reason]})` : ''}</dd>
-            {payment.commission_amount === undefined ? null : <><dt>{view === 'voided' ? 'Commission reversed' : 'Commission owed'}</dt><dd>{money(payment.commission_amount)}</dd></>}
+            {payment.method ? <><dt>How it was paid</dt><dd>{PAYMENT_METHODS[payment.method]}</dd></> : null}
+            {payment.reference ? <><dt>Slip or transaction number</dt><dd>{payment.reference}</dd></> : null}
+            {selfPay || payment.commission_amount === undefined ? null : <><dt>{view === 'voided' ? 'Commission reversed' : 'Commission owed'}</dt><dd>{money(payment.commission_amount)}</dd></>}
             <dt>Recorded</dt><dd>{formatDateTime(payment.recorded_at)} (Manila)</dd>
             {payment.voided_at ? <><dt>Voided</dt><dd>{formatDateTime(payment.voided_at)} (Manila){payment.void_reason ? `: ${VOID_REASONS[payment.void_reason]}` : ''}</dd></> : null}
           </>

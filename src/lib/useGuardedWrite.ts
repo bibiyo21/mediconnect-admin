@@ -19,12 +19,13 @@ export type WriteResult<T> =
 
 /**
  * What to keep after a failed send. A request that may have been applied (no answer, 5xx, "in progress") is kept.
- * A retry that is turned away before the server looks at it (401, 419, 429) says nothing about the earlier request,
- * so the earlier attempt stays; a first try that is turned away this way was never applied, so it is dropped.
+ * A retry that never left (offline, say) or is turned away before the server looks at it (401, 419, 429) says nothing
+ * about the earlier request, so the earlier attempt stays; a first try that is turned away this way was never applied, so it is dropped.
  * Any other refusal is a definite answer: the key is dropped and the next try is a new request.
  */
 export function attemptAfterFailure(attempt: Attempt, isRetry: boolean, sent: boolean, error: unknown): Attempt | null {
   if (sent && outcomeUnknown(error)) return attempt;
+  if (isRetry && !sent) return attempt;
   // 0: stopped here because the session could not be confirmed, so it never left.
   if (isRetry && error instanceof ApiError && [0, 401, 419, 429].includes(error.status)) return attempt;
   return null;

@@ -155,7 +155,7 @@ function ReportBody({ report }: { report: OperationalReport }) {
             )}
           </Card>
 
-          <Card title="Paid at clinics (HMO visits)">
+          <Card title="Paid at clinics">
             <p className="muted">{CLINIC_PAYMENTS_NOTE}{report.scope === 'GLOBAL' ? '' : ' Commission owed can cover fewer payments than the amount collected.'}</p>
             {money.clinic_payments.length === 0 ? (
               <StateMessage state="empty" message="No clinic payments were recorded in this period." />

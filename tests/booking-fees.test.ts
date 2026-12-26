@@ -51,6 +51,7 @@ describe('the waived line', () => {
   it('names what is due at the clinic only while the visit can take place', () => {
     expect(waivedText({ status: 'CONFIRMED', due_at_clinic: money(50_000) })).toBe('Waived by clinic staff. Nothing was to be paid online. Due at the clinic: ₱500.00.');
     expect(waivedText({ status: 'NO_SHOW', due_at_clinic: money(0) })).toBe('Waived by clinic staff. Nothing was to be paid online.');
+    expect(waivedText({ status: 'COMPLETED', due_at_clinic: money(0) })).toBe('Waived by clinic staff. Nothing was to be paid online.');
   });
 });
 

@@ -65,7 +65,7 @@ export const RETURNED_TEXT = 'If it is declined or nobody answers in time, all o
 /** The line of a booking whose fee the clinic's staff waived. Neither why nor who is told by the API. */
 export function waivedText({ status, due_at_clinic: due }: Pick<Appointment, 'status' | 'due_at_clinic'>): string {
   const off = status === 'CANCELLED' || status === 'EXPIRED' || status === 'NO_SHOW';
-  return `Waived by clinic staff. Nothing was to be paid online.${!off && due ? ` Due at the clinic: ${formatMoney(due)}.` : ''}`;
+  return `Waived by clinic staff. Nothing was to be paid online.${!off && due && due.amount > 0 ? ` Due at the clinic: ${formatMoney(due)}.` : ''}`;
 }
 
 const EXPIRY: Record<NonNullable<Appointment['expiry_reason']>, string> = {

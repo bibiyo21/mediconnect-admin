@@ -17,6 +17,11 @@ describe('attemptAfterFailure', () => {
     expect(attemptAfterFailure(attempt, true, true, refusal(status))).toBe(attempt);
   });
 
+  it('keeps the earlier in-doubt attempt when its retry never left', () => {
+    expect(attemptAfterFailure(attempt, true, false, new TypeError('Failed to fetch'))).toBe(attempt);
+    expect(attemptAfterFailure(attempt, false, false, new TypeError('Failed to fetch'))).toBeNull();
+  });
+
   it('does not hold a first try that was turned away before the server looked at it', () => {
     expect(attemptAfterFailure(attempt, false, true, refusal(429))).toBeNull();
   });

@@ -341,7 +341,7 @@ test('loading, empty and error states', async ({ page }) => {
 test('reports: desk payments are shown apart, commission as owed and not received', async ({ page }) => {
   await mockApi(page, { roles: ['FINANCE_OFFICER'] });
   await page.goto('/reports');
-  const region = page.getByRole('region', { name: 'Paid at clinics (HMO visits)' });
+  const region = page.getByRole('region', { name: 'Paid at clinics' });
   await expect(region).toContainText('₱1,170.00', { timeout: 60_000 });
   await expect(region).toContainText('Commission owed (not received)');
   await expect(region).toContainText('not money received');
