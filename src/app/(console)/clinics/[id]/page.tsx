@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { WaitingInvitations } from '@/components/clinic-invitations';
+import { ActionDialog } from '@/components/payouts';
 import { DoctorSchedules } from '@/components/schedules';
 import { Badge, Button, Card, Notice, PageHeader, SelectField, StateMessage, TextField } from '@/components/ui';
 import { api, fieldError, formatDateTime, prepareWrites, unwrap, userMessage } from '@/lib/api';
@@ -326,6 +327,17 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
     if (removed) list.current?.focus();
   }, [removed]);
 
+  const [target, setTarget] = useState<ClinicDetail['members'][number] | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const removingRef = useRef(false); // a second press lands before the re-render that disables the button
+  const [removeFailure, setRemoveFailure] = useState<unknown>(null);
+  /** A removal that was refused or got no answer: it stays on the card, and the keyboard goes to it. */
+  const [notRemoved, setNotRemoved] = useState<{ tone: 'error' | 'warning'; text: string } | null>(null);
+  const notRemovedBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (notRemoved) notRemovedBox.current?.focus();
+  }, [notRemoved]);
+
   const [sent, setSent] = useState(0);
   const [outcome, setOutcome] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
 
@@ -355,22 +367,48 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
       setSent((n) => n + 1);
     });
   };
-  const remove = (memberId: string, label: string) => void run(memberId, async () => {
+  const remove = async (member: ClinicDetail['members'][number]) => {
+    if (removingRef.current) return;
+    removingRef.current = true;
+    const label = member.name ?? 'member';
+    let asked = false;
+    setRemoving(true);
+    setRemoveFailure(null);
     try {
-      onDone(unwrap(await api.DELETE('/clinics/{clinicId}/members/{memberId}', { params: { path: { clinicId: clinic.id, memberId } } })) as ClinicDetail, `Removed ${label}. Older invitations to this person stop working. To invite them again, withdraw those and send a new one.`);
+      await prepareWrites();
+      asked = true;
+      onDone(unwrap(await api.DELETE('/clinics/{clinicId}/members/{memberId}', { params: { path: { clinicId: clinic.id, memberId: member.id } } })) as ClinicDetail, `Removed ${label}. Older invitations to this person stop working. To invite them again, withdraw those and send a new one.`);
+      setTarget(null);
       setRemoved((n) => n + 1);
     } catch (e) {
+      // Nothing was sent: the question stays open and can be answered again.
+      if (!asked) return setRemoveFailure(e);
+      setTarget(null);
+      setNotRemoved(outcomeUnknown(e)
+        ? { tone: 'warning', text: `We do not know if ${label} was removed. Check the list below before trying again.` }
+        : { tone: 'error', text: `Your request did not remove ${label}. ${userMessage(e)}` });
       // Somebody else was quicker, or access changed: show what the server has now.
       onReread();
-      throw e;
+    } finally {
+      removingRef.current = false;
+      setRemoving(false);
     }
-  });
+  };
+  const ask = (member: ClinicDetail['members'][number]) => {
+    setRemoveFailure(null);
+    setNotRemoved(null);
+    setTarget(member);
+  };
+  const placeOf = (id: string | null) => (id === null ? null : (clinic.locations.find((l) => l.id === id)?.name ?? 'one location'));
   // As the server judges a removal: whole-clinic access for a whole-clinic row, that location for a location's row, never one's own.
   const mayRemove = (m: ClinicDetail['members'][number]) => m.user_id !== account?.id && (wide || places.some((l) => l.id === m.clinic_location_id));
 
   return (
     <Card title="Staff">
       {error && !fields.some((f) => fieldError(error, f)) ? <Notice tone="error">{userMessage(error)}</Notice> : null}
+      <div ref={notRemovedBox} tabIndex={-1} className="outcome">
+        {notRemoved ? <Notice tone={notRemoved.tone}>{notRemoved.text}</Notice> : null}
+      </div>
       {/* Stays when the last row goes, so the keyboard has somewhere to be. */}
       <div ref={list} tabIndex={-1}>
         {clinic.members.length === 0 ? (
@@ -386,7 +424,7 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
                     {m.name ?? m.email ?? m.mobile_masked} <Badge tone="info">{m.member_role === 'CLINIC_MANAGER' ? 'Manager' : 'Staff'}</Badge>
                     <span className="muted small"> · {m.clinic_location_id === null ? 'Every location' : (at ?? 'One location')} · since {formatDateTime(m.joined_at)}</span>
                   </span>
-                  {mayRemove(m) ? <Button variant="ghost" loading={busy === m.id} onClick={() => remove(m.id, m.name ?? 'member')} aria-label={`Remove ${m.name ?? m.email ?? 'member'}${at ? ` at ${at}` : ''}`}>Remove</Button> : null}
+                  {mayRemove(m) ? <Button variant="ghost" onClick={() => ask(m)} aria-label={`Remove ${m.name ?? m.email ?? 'member'}${at ? ` at ${at}` : ''}`}>Remove</Button> : null}
                 </li>
               );
             })}
@@ -418,6 +456,22 @@ function Staff({ clinic, onDone, onRead, onReread }: { clinic: ClinicDetail; onD
           <WaitingInvitations clinic={clinic} sent={sent} onGone={onReread} />
         </>
       ) : null}
+      <ActionDialog
+        open={target !== null} title="Remove this staff member?" submitLabel="Remove" variant="danger" busy={removing} unknown={false}
+        failure={removeFailure ? { tone: 'error', text: userMessage(removeFailure) } : null}
+        onSubmit={() => { if (target) void remove(target); }} onClose={() => setTarget(null)}
+      >
+        {target ? (
+          <>
+            <p>
+              <strong>{target.name ?? target.email ?? target.mobile_masked}</strong>
+              {target.name && (target.email ?? target.mobile_masked) ? ` (${target.email ?? target.mobile_masked})` : ''}
+              , {target.member_role === 'CLINIC_MANAGER' ? 'manager' : 'front desk staff'}, {placeOf(target.clinic_location_id) ?? 'every location'}.
+            </p>
+            <p>They lose access to {placeOf(target.clinic_location_id) ?? 'the whole clinic'} now. Older invitations to this person stop working.</p>
+          </>
+        ) : null}
+      </ActionDialog>
     </Card>
   );
 }

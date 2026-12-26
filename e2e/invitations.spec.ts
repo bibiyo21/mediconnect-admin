@@ -180,6 +180,7 @@ test('removing a member says that older invitations to them stop working', async
   const { data } = (await (await read).json()) as { data: Data<'/clinics/{clinicId}/management'> };
   await page.route(/\/api\/v1\/clinics\/[^/]+\/members\/[^/?]+$/, (r) => r.fulfill(body(200, { success: true, data: { ...data, members: [] } satisfies Data<'/clinics/{clinicId}/members/{memberId}', 'delete'>, meta: {}, message: null })));
   await staff.getByRole('button', { name: 'Remove Cora Reyes' }).click();
+  await confirmRemoval(page);
   await expect(page.getByText('Removed Cora Reyes. Older invitations to this person stop working. To invite them again, withdraw those and send a new one.', { exact: true })).toBeVisible();
   await expect(staff.getByText('No staff yet.')).toBeVisible();
   await expect(staff.getByText('No staff yet.').locator('..')).toBeFocused();
@@ -223,6 +224,13 @@ test('a manager of one location can remove that location’s staff only, never t
   expect(await axeViolations(page)).toEqual([]);
   await list.getByRole('button', { name: `Remove Cora Reyes at ${location.name}` }).focus();
   await page.keyboard.press('Enter');
+  const question = page.getByRole('dialog', { name: 'Remove this staff member?' });
+  await expect(question).toContainText(`Cora Reyes (clinic.staff@example.test), front desk staff, ${location.name}.`);
+  await expect(question).toContainText(`They lose access to ${location.name} now. Older invitations to this person stop working.`);
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+  await question.getByRole('button', { name: 'Remove' }).focus();
+  await page.keyboard.press('Enter');
   await expect(page.getByText('Removed Cora Reyes.', { exact: false })).toBeVisible();
   await expect(list).not.toContainText('Cora Reyes');
   // The keyboard stays with the list, not at the top of the page.
@@ -233,10 +241,80 @@ test('a member who was already removed is said, and the list is read again', asy
   await mockApi(page, { roles: ['CLINIC_MANAGER'] });
   const staff = await open(page);
   await page.route(/\/api\/v1\/clinics\/[^/]+\/members\/[^/?]+$/, (r) => r.fulfill(refuse(404, 'NOT_FOUND', 'x')));
-  const again = page.waitForRequest((r) => r.url().endsWith('/management'));
   await staff.getByRole('button', { name: 'Remove Cora Reyes' }).click();
+  const again = page.waitForRequest((r) => r.url().endsWith('/management'));
+  await confirmRemoval(page);
   await again;
-  await expect(staff.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(staff.getByRole('alert')).toContainText('Your request did not remove Cora Reyes.');
+  await expect(staff.getByRole('alert').locator('..')).toBeFocused();
+});
+
+const MEMBER = /\/api\/v1\/clinics\/[^/]+\/members\/[^/?]+$/;
+
+/** The question before a removal (check-fees27 / admin increment 17, D-1). */
+async function confirmRemoval(page: Page) {
+  await page.getByRole('dialog', { name: 'Remove this staff member?' }).getByRole('button', { name: 'Remove' }).click();
+}
+
+test('removing asks first; Cancel and Escape send nothing and give the keyboard back to the button, on a 320 px screen', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  const sent: string[] = [];
+  page.on('request', (r) => { if (r.method() === 'DELETE') sent.push(r.url()); });
+  const staff = await open(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  const start = staff.getByRole('button', { name: 'Remove Cora Reyes' });
+  await start.focus();
+  await page.keyboard.press('Enter');
+  const question = page.getByRole('dialog', { name: 'Remove this staff member?' });
+  await expect(question).toContainText('Cora Reyes (clinic.staff@example.test), front desk staff, every location.');
+  await expect(question).toContainText('They lose access to the whole clinic now. Older invitations to this person stop working.');
+  await expectNoHorizontalScroll(page);
+  expect(await axeViolations(page)).toEqual([]);
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(question).toBeHidden();
+  await expect(start).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(question).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(question).toBeHidden();
+  await expect(start).toBeFocused();
+  expect(sent).toEqual([]);
+});
+
+test('a double press on Remove sends one request, and the button shows it is pending', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  let calls = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(MEMBER, async (r) => { calls += 1; await held; await r.fulfill(refuse(403, 'FORBIDDEN', 'x')); });
+  const staff = await open(page);
+  await staff.getByRole('button', { name: 'Remove Cora Reyes' }).click();
+  const button = page.getByRole('dialog').getByRole('button', { name: 'Remove' });
+  await button.dblclick();
+  await expect(button).toHaveAttribute('aria-busy', 'true');
+  await button.click({ force: true });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  release();
+  await expect(staff.getByRole('alert')).toContainText('You do not have permission to do this.');
+  await expect(staff.getByRole('list', { name: 'Staff members' })).toContainText('Cora Reyes');
+  expect(calls).toBe(1);
+});
+
+test('no answer to a removal claims nothing and reads the list again', async ({ page }) => {
+  await mockApi(page, { roles: ['CLINIC_MANAGER'] });
+  await page.route(MEMBER, (r) => r.abort());
+  const staff = await open(page);
+  await staff.getByRole('button', { name: 'Remove Cora Reyes' }).click();
+  const again = page.waitForRequest((r) => r.url().endsWith('/management'));
+  await confirmRemoval(page);
+  await again;
+  const said = staff.getByText('We do not know if Cora Reyes was removed. Check the list below before trying again.');
+  await expect(said).toBeVisible();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(said.locator('..')).toBeFocused();
+  await expect(page.getByText('Removed Cora Reyes.', { exact: false })).toHaveCount(0);
 });
 
 const MEMBERS = /\/api\/v1\/clinics\/[^/]+\/members$/;
